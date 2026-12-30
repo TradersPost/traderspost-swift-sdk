@@ -89,7 +89,7 @@ final class StreamRunner: Sendable {
         /// The accounts a `hello` or `access.changed` of this endpoint has listed, and the modes each may be streamed in now.
         var listed: Set<String> = []
         var modes: [String: Set<TradingMode>] = [:]
-        /// The quotes subscriptions whose last symbol was removed: no `subscribe` is sent for one until it has a symbol again.
+        /// The quotes and bars subscriptions whose last symbol was removed: no `subscribe` is sent for one until it has a symbol again.
         var emptied: Set<Int> = []
         /// What this connection's `hello` left with nothing: sent unchanged, so that the refusal tells the caller, and then dropped.
         var doomed: Set<Int> = []
@@ -100,9 +100,9 @@ final class StreamRunner: Sendable {
         mutating func replace(_ number: Int, with subscription: StreamSubscription) {
             guard let index = entries.firstIndex(where: { $0.number == number }) else { return }
 
-            if subscription.isEmptyQuotes, !entries[index].subscription.isEmptyQuotes {
+            if subscription.lacksSymbols, !entries[index].subscription.lacksSymbols {
                 emptied.insert(number)
-            } else if !subscription.isEmptyQuotes {
+            } else if !subscription.lacksSymbols {
                 emptied.remove(number)
             }
 
@@ -232,8 +232,8 @@ final class StreamRunner: Sendable {
 
     /// Adds a subscription: sent now when connected, and after every reconnect.
     func subscribe(_ subscription: StreamSubscription) async throws -> StreamSubscriptionHandle {
-        guard !subscription.isEmptyQuotes else {
-            throw StreamSubscription.emptyQuotes
+        if let problem = subscription.problem {
+            throw problem
         }
 
         let added = book.update { book -> (Int, Bool)? in
@@ -297,8 +297,8 @@ final class StreamRunner: Sendable {
             let before = book.entries[index].subscription
 
             if !change.addSymbols.isEmpty || !change.removeSymbols.isEmpty {
-                guard before.channels.contains(.quotes) else {
-                    return .invalid("Symbols can only be changed on a subscription to quotes.")
+                guard before.takesSymbols else {
+                    return .invalid("Symbols can only be changed on a subscription to quotes or bars.")
                 }
             }
 
@@ -358,7 +358,7 @@ final class StreamRunner: Sendable {
     /// `resync` commands sent: 0 when there is no live connection, where the snapshots come with the next subscribe anyway.
     func resync(account: String?) async throws -> Int {
         guard endpoint == .trading else {
-            throw TradersPostStreamError(kind: .invalidCommand, message: "Only the trading stream has snapshots to resync: the market stream sends the next quote instead.")
+            throw TradersPostStreamError(kind: .invalidCommand, message: "Only the trading stream has snapshots to resync.")
         }
 
         let ids = book.update { book -> [String] in
@@ -409,8 +409,8 @@ final class StreamRunner: Sendable {
             return
         }
 
-        if book.update({ book in book.entries.contains { $0.subscription.isEmptyQuotes && !book.emptied.contains($0.number) } }) {
-            end(StreamSubscription.emptyQuotes)
+        if let problem = book.update({ book in book.entries.filter { !book.emptied.contains($0.number) }.compactMap(\.subscription.problem).first }) {
+            end(problem)
             return
         }
 
@@ -516,12 +516,14 @@ final class StreamRunner: Sendable {
             return .retry(cause: .session(String(describing: error)), wait: nil, upFor: 0)
         }
 
-        let selected = endpoint == .market ? session.endpoints.market : session.endpoints.trading
+        let selected = session.endpoints.endpoint(endpoint)
 
         guard let selected else {
-            let reason = endpoint == .trading
-                ? "the token lacks the stream:trading scope, or none of its accounts carries orders and positions (TradersPost Paper carries quotes only; a broker's own paper account streams orders, otherwise poll the REST API)"
-                : "the token lacks the stream:market scope"
+            let reason = switch endpoint {
+            case .market: "the token lacks the stream:market scope"
+            case .trading: "the token lacks the stream:trading scope, or none of its accounts carries orders and positions (TradersPost Paper carries quotes and bars only; a broker's own paper account streams orders, otherwise poll the REST API)"
+            case .events: "the token lacks the stream:events scope"
+            }
 
             return .fatal(TradersPostStreamError(kind: .noScope, message: "The session has no \(endpoint.rawValue) endpoint: \(reason)."))
         }
@@ -698,7 +700,7 @@ final class StreamRunner: Sendable {
                         }
                     }
 
-                    let ticket = endpoint == .market ? next.endpoints.market?.ticket : next.endpoints.trading?.ticket
+                    let ticket = next.endpoints.endpoint(endpoint)?.ticket
 
                     if let ticket {
                         let command = StreamCommand.reauthorize(id: "r\(number)", ticket: ticket)

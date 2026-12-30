@@ -1,10 +1,23 @@
 import Foundation
 
-/// The two endpoints of the streaming API. Each speaks the same protocol and carries other channels: `market` carries `quotes`,
-/// `trading` carries `orders` and `positions`. They are independent: use one stream for each.
+/// The three endpoints of the streaming API. Each speaks the same protocol and carries other channels: `market` carries `quotes`
+/// and `bars`, `trading` carries `orders` and `positions`, `events` carries app events such as `signals` and `trades`. They are independent: use
+/// one stream for each.
 public enum StreamEndpoint: String, Sendable, Hashable, CaseIterable {
     case market
     case trading
+    case events
+}
+
+extension StreamingEndpoints {
+    /// The url and ticket of `endpoint`, when the session has it.
+    func endpoint(_ endpoint: StreamEndpoint) -> StreamingEndpoint? {
+        switch endpoint {
+        case .market: market
+        case .trading: trading
+        case .events: events
+        }
+    }
 }
 
 /// What a transport is asked to connect: where, with which subprotocol, and the ticket that is the credential of this one connection.

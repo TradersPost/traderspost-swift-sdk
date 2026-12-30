@@ -20,7 +20,7 @@ public struct StreamingAccount: Sendable, ModelBuilder, Codable, Hashable {
     public var platformBrokerSlug: String
     /** The name of the account. */
     public var name: String
-    /** What the stream can carry for this account: any of `quotes`, `orders` and `positions`, as far as the credential's scopes allow. */
+    /** What the stream can carry for this account: any of `quotes`, `bars`, `orders` and `positions`, as far as the credential's scopes allow. */
     public var channels: [StreamChannel]
 
     public init(connectionAccountId: String, mode: TradingMode, brokerSlug: String, platformBrokerSlug: String, name: String, channels: [StreamChannel]) {

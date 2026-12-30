@@ -40,6 +40,8 @@ public struct Subscription: Sendable, ModelBuilder, Codable, Hashable {
     public var tradeConfiguration: TradeConfiguration
     /** Exit orders left off because the broker cannot attach them to entry orders. Only set on the call that created the subscription. */
     public var droppedExitLegs: [String]
+    /** What to know about the subscription, such as that its trades wait for approval because `auto_submit` is false. Only set on the call that created the subscription. */
+    public var warnings: [String]
     /** When the subscription was created. */
     public var createdAt: Date
     /** When the subscription last changed. */
@@ -47,7 +49,7 @@ public struct Subscription: Sendable, ModelBuilder, Codable, Hashable {
     /** The screen of the subscription in the TradersPost app, for a person to open. */
     public var appUrl: String
 
-    public init(id: String, name: String, strategyId: String, connectionAccountId: String, enabled: Bool, paused: Bool, autoSubmit: Bool, entryLocked: Bool, entryLockUntil: Date?, mode: TradingMode, allowAnyTicker: Bool, tickers: [String], assetClass: AssetClass, tradeConfiguration: TradeConfiguration, droppedExitLegs: [String], createdAt: Date, updatedAt: Date, appUrl: String) {
+    public init(id: String, name: String, strategyId: String, connectionAccountId: String, enabled: Bool, paused: Bool, autoSubmit: Bool, entryLocked: Bool, entryLockUntil: Date?, mode: TradingMode, allowAnyTicker: Bool, tickers: [String], assetClass: AssetClass, tradeConfiguration: TradeConfiguration, droppedExitLegs: [String], warnings: [String], createdAt: Date, updatedAt: Date, appUrl: String) {
         self.id = id
         self.name = name
         self.strategyId = strategyId
@@ -63,6 +65,7 @@ public struct Subscription: Sendable, ModelBuilder, Codable, Hashable {
         self.assetClass = assetClass
         self.tradeConfiguration = tradeConfiguration
         self.droppedExitLegs = droppedExitLegs
+        self.warnings = warnings
         self.createdAt = createdAt
         self.updatedAt = updatedAt
         self.appUrl = appUrl
@@ -84,6 +87,7 @@ public struct Subscription: Sendable, ModelBuilder, Codable, Hashable {
         case assetClass = "asset_class"
         case tradeConfiguration = "trade_configuration"
         case droppedExitLegs = "dropped_exit_legs"
+        case warnings
         case createdAt = "created_at"
         case updatedAt = "updated_at"
         case appUrl = "app_url"
@@ -108,6 +112,7 @@ public struct Subscription: Sendable, ModelBuilder, Codable, Hashable {
         try container.encode(assetClass, forKey: .assetClass)
         try container.encode(tradeConfiguration, forKey: .tradeConfiguration)
         try container.encode(droppedExitLegs, forKey: .droppedExitLegs)
+        try container.encode(warnings, forKey: .warnings)
         try container.encode(createdAt, forKey: .createdAt)
         try container.encode(updatedAt, forKey: .updatedAt)
         try container.encode(appUrl, forKey: .appUrl)

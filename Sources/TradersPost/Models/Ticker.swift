@@ -24,12 +24,16 @@ public struct Ticker: Sendable, ModelBuilder, Codable, Hashable {
     public var description: String?
     /** The last day a dated futures contract trades, as YYYY-MM-DD. Null for everything else. */
     public var expirationDate: String?
+    /** The value of a price move of 1 for one unit: a futures contract's multiplier, 100 for an option, 1 for stocks, spot crypto and forex. Null when not known. A decimal string. */
+    public var pointValue: String?
+    /** The smallest price increment. Null when not known. A decimal string. */
+    public var minMove: String?
     /** The contract a futures root trades now. Null for everything else. */
     public var currentContract: TickerContract?
     /** The contract a futures root trades after the current one. Null for everything else. */
     public var nextContract: TickerContract?
 
-    public init(id: String, name: String, assetClass: TickerAssetClass, exchange: Exchange?, status: TickerStatus, description: String?, expirationDate: String?, currentContract: TickerContract?, nextContract: TickerContract?) {
+    public init(id: String, name: String, assetClass: TickerAssetClass, exchange: Exchange?, status: TickerStatus, description: String?, expirationDate: String?, pointValue: String?, minMove: String?, currentContract: TickerContract?, nextContract: TickerContract?) {
         self.id = id
         self.name = name
         self.assetClass = assetClass
@@ -37,6 +41,8 @@ public struct Ticker: Sendable, ModelBuilder, Codable, Hashable {
         self.status = status
         self.description = description
         self.expirationDate = expirationDate
+        self.pointValue = pointValue
+        self.minMove = minMove
         self.currentContract = currentContract
         self.nextContract = nextContract
     }
@@ -49,6 +55,8 @@ public struct Ticker: Sendable, ModelBuilder, Codable, Hashable {
         case status
         case description
         case expirationDate = "expiration_date"
+        case pointValue = "point_value"
+        case minMove = "min_move"
         case currentContract = "current_contract"
         case nextContract = "next_contract"
     }
@@ -64,6 +72,8 @@ public struct Ticker: Sendable, ModelBuilder, Codable, Hashable {
         try container.encode(status, forKey: .status)
         try container.encode(description, forKey: .description)
         try container.encode(expirationDate, forKey: .expirationDate)
+        try container.encode(pointValue, forKey: .pointValue)
+        try container.encode(minMove, forKey: .minMove)
         try container.encode(currentContract, forKey: .currentContract)
         try container.encode(nextContract, forKey: .nextContract)
     }

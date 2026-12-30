@@ -7,7 +7,7 @@
 
 import Foundation
 
-/** The broker's own current quote of one symbol, read live. Every price is a decimal string, null when the broker sent none. A broker that reports only a last price repeats it as bid and ask. */
+/** The current quote of one symbol. Over REST it is the broker's quote, delayed when that is what the broker has, or for some brokers `massive` market data (Webull always, Interactive Brokers when its quote is delayed or missing). A TradersPost Paper account has no broker quote: it answers from the market data source you saved on it, else with `massive` for stocks and crypto and `alpaca` for options. Futures, indexes and index options have no quote there (`404` `quote_not_found`) unless the source you saved covers them. On the stream, TradersPost's own market data (`source` `traderspost`) stands in while the broker's quote is delayed, refused or not arriving, so the two can differ. Every price is a decimal string, null when the broker sent none. A broker that reports only a last price repeats it as bid and ask. */
 public struct Quote: Sendable, ModelBuilder, Codable, Hashable {
 
     /** The symbol as TradersPost reads it. */
@@ -22,14 +22,22 @@ public struct Quote: Sendable, ModelBuilder, Codable, Hashable {
     public var last: String?
     /** The middle of bid and ask, or the broker's own mark. Null when the broker sent none. */
     public var mark: String?
-    /** When the broker says the quote was made. Null when it does not say. */
+    /** When the source says the quote was made. Null when it does not say. */
     public var quotedAt: Date?
-    /** Whether the quote is realtime or delayed, as the broker says; unknown when it does not say, and not_found when the broker has no quote for the symbol. */
+    /** Whether the quote is realtime or delayed, as its source says; unknown when it does not say, and not_found when the broker has no quote for the symbol. */
     public var status: QuoteStatus
-    /** Where the broker took the quote from, when it says. */
+    /** Who priced the quote, when known: the broker (`ts` is TradeStation), or the market data used in its place (such as `massive`, or `traderspost` on the stream). */
     public var source: String?
+    /** The value of a price move of 1 for one unit: a futures contract's multiplier, 100 for an option, 1 for stocks, spot crypto and forex. Null when not known. A decimal string. */
+    public var pointValue: String?
+    /** The smallest price increment of the symbol. Null when not known. A decimal string. */
+    public var minMove: String?
+    /** The smallest quantity increment. Null when not known. A decimal string. */
+    public var baseMinMove: String?
+    /** For a forex pair, how its quote currency converts into the account's currency. Null when the broker sends none, and on every live tick of the stream: keep the one from the snapshot. */
+    public var accountConversion: CurrencyConversion?
 
-    public init(symbol: String, assetClass: TickerAssetClass, bid: String?, ask: String?, last: String?, mark: String?, quotedAt: Date?, status: QuoteStatus, source: String?) {
+    public init(symbol: String, assetClass: TickerAssetClass, bid: String?, ask: String?, last: String?, mark: String?, quotedAt: Date?, status: QuoteStatus, source: String?, pointValue: String?, minMove: String?, baseMinMove: String?, accountConversion: CurrencyConversion?) {
         self.symbol = symbol
         self.assetClass = assetClass
         self.bid = bid
@@ -39,6 +47,10 @@ public struct Quote: Sendable, ModelBuilder, Codable, Hashable {
         self.quotedAt = quotedAt
         self.status = status
         self.source = source
+        self.pointValue = pointValue
+        self.minMove = minMove
+        self.baseMinMove = baseMinMove
+        self.accountConversion = accountConversion
     }
 
     public enum CodingKeys: String, CodingKey, CaseIterable {
@@ -51,6 +63,10 @@ public struct Quote: Sendable, ModelBuilder, Codable, Hashable {
         case quotedAt = "quoted_at"
         case status
         case source
+        case pointValue = "point_value"
+        case minMove = "min_move"
+        case baseMinMove = "base_min_move"
+        case accountConversion = "account_conversion"
     }
 
     // Encodable protocol methods
@@ -66,6 +82,10 @@ public struct Quote: Sendable, ModelBuilder, Codable, Hashable {
         try container.encode(quotedAt, forKey: .quotedAt)
         try container.encode(status, forKey: .status)
         try container.encode(source, forKey: .source)
+        try container.encode(pointValue, forKey: .pointValue)
+        try container.encode(minMove, forKey: .minMove)
+        try container.encode(baseMinMove, forKey: .baseMinMove)
+        try container.encode(accountConversion, forKey: .accountConversion)
     }
 }
 

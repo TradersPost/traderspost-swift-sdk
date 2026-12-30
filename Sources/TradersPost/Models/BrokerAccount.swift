@@ -18,18 +18,27 @@ public struct BrokerAccount: Sendable, ModelBuilder, Codable, Hashable {
     public var cash: String?
     /** The portfolio value. */
     public var equity: String
+    /** The equity the day started from: `equity` minus this is the day's P&L of the account. Null for a broker that does not report it. */
+    public var previousEquity: String?
+    /** The open P&L of the account. Null unless the broker sends it with the account; the positions of the account may still have theirs, to add up. */
+    public var unrealizedPl: String?
     /** Null for a broker that does not report buying power. */
     public var buyingPower: BuyingPower?
     /** The balance of each currency the account holds. */
     public var balances: [BrokerAccountBalance]
+    /** When the account was opened at the broker. Null for a broker that does not send it. */
+    public var openedAt: Date?
 
-    public init(type: String, currency: String, cash: String?, equity: String, buyingPower: BuyingPower?, balances: [BrokerAccountBalance]) {
+    public init(type: String, currency: String, cash: String?, equity: String, previousEquity: String?, unrealizedPl: String?, buyingPower: BuyingPower?, balances: [BrokerAccountBalance], openedAt: Date?) {
         self.type = type
         self.currency = currency
         self.cash = cash
         self.equity = equity
+        self.previousEquity = previousEquity
+        self.unrealizedPl = unrealizedPl
         self.buyingPower = buyingPower
         self.balances = balances
+        self.openedAt = openedAt
     }
 
     public enum CodingKeys: String, CodingKey, CaseIterable {
@@ -37,8 +46,11 @@ public struct BrokerAccount: Sendable, ModelBuilder, Codable, Hashable {
         case currency
         case cash
         case equity
+        case previousEquity = "previous_equity"
+        case unrealizedPl = "unrealized_pl"
         case buyingPower = "buying_power"
         case balances
+        case openedAt = "opened_at"
     }
 
     // Encodable protocol methods
@@ -49,8 +61,11 @@ public struct BrokerAccount: Sendable, ModelBuilder, Codable, Hashable {
         try container.encode(currency, forKey: .currency)
         try container.encode(cash, forKey: .cash)
         try container.encode(equity, forKey: .equity)
+        try container.encode(previousEquity, forKey: .previousEquity)
+        try container.encode(unrealizedPl, forKey: .unrealizedPl)
         try container.encode(buyingPower, forKey: .buyingPower)
         try container.encode(balances, forKey: .balances)
+        try container.encode(openedAt, forKey: .openedAt)
     }
 }
 

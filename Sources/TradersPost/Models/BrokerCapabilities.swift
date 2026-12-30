@@ -54,8 +54,114 @@ public struct BrokerCapabilities: Sendable, ModelBuilder, Codable, Hashable {
     public var supportedModifyFields: [ModifiableOrderField]
     /** Whether the broker answers a modify with a new order id, so later reads and cancels use the new one. */
     public var modifyReturnsNewOrderId: Bool
+    /** Whether the broker reports the cash of an account. When this and `supports_account_buying_power` are both false, `GET /v1/connection-accounts/{id}/broker-account` is refused with `broker_account_not_reported`; when only this is false, its `cash` is null. */
+    public var supportsAccountCashBalance: Bool
+    /** Whether the broker reports the buying power of an account. When false, `buying_power` of `GET /v1/connection-accounts/{id}/broker-account` is null. */
+    public var supportsAccountBuyingPower: Bool
+    /** Whether the broker reports the profit and loss of a position. When false, work it out from a quote and the average entry price, when the broker reports that. */
+    public var supportsPositionPl: Bool
+    /** Whether the broker reports the profit and loss of a position for the day. */
+    public var supportsPositionDayPl: Bool
+    /** Whether the broker reports the average entry price of a position. When false, `average_entry_price` of a position is null. */
+    public var supportsPositionAverageEntryPrice: Bool
+    /** Whether the broker can cancel every open order of an account at once, which a call with no filter does. When false, `DELETE /v1/connection-accounts/{id}/orders` is refused with `too_many_orders` when it matches more than 5 orders. */
+    public var supportsBulkCancelOrders: Bool
+    /** Whether the broker can close every position of an account at once, which a call with no filter does. When false, `DELETE /v1/connection-accounts/{id}/positions` is refused with `too_many_positions` when it matches more than 5 positions. */
+    public var supportsBulkClosePositions: Bool
+    /** Whether the broker streams quotes. It is a setting of the broker, the same for every asset class. False for TradersPost Paper, which has no quotes of its own: its accounts stream those of a market data source. The `channels` of a streaming session say what one account streams. */
+    public var supportsLiveQuotes: Bool
+    /** Whether the broker streams the order updates of an account. It can differ by mode: the `channels` of a streaming session say what one account streams. */
+    public var supportsLiveTradeUpdates: Bool
+    /** Whether the broker reports the day profit and loss of an account. When false, `previous_equity` of `GET /v1/connection-accounts/{id}/broker-account` is null. */
+    public var supportsAccountDayPl: Bool
+    /** Whether the broker reports the open profit and loss of an account. Even when true, `unrealized_pl` of `GET /v1/connection-accounts/{id}/broker-account` is null for a broker that does not send it with the account: add up the positions instead. */
+    public var supportsAccountOpenPl: Bool
+    /** Whether the broker reports the trailing drawdown of an account, as platforms of prop firms do. `GET /v1/connection-accounts/{id}/broker-account` does not return it. */
+    public var supportsAccountTrailingDrawdown: Bool
+    /** Whether the equity the broker reports already has the open profit and loss of the positions in it. */
+    public var equityIncludesOpenPl: Bool
+    /** Whether the broker reports orders that are filled, canceled, rejected or expired. */
+    public var supportsClosedOrders: Bool
+    /** Whether TradersPost can read the single fills of an order from the broker, and not only its filled quantity and average price. */
+    public var supportsFills: Bool
+    /** Whether the broker can be asked for one order by its id. When false, TradersPost finds the order in the orders the broker lists. */
+    public var supportsOrderById: Bool
+    /** Whether the broker can cancel the open orders of a position in the request that closes it. */
+    public var supportsCancelOrdersOnClose: Bool
+    /** Whether the broker reports the fees of an order, in at least one mode. */
+    public var reportsOrderFees: Bool
+    /** The modes in which a broker that reports the fees of an order does not. */
+    public var modesWithoutOrderFees: [TradingMode]
+    /** The statuses an order at the broker can have. */
+    public var supportedOrderStatuses: [OrderStatus]
+    /** The order types that can open a position, for the asset class when one was asked about. */
+    public var supportedEntryOrderTypes: [OrderType]
+    /** The order types that can open a short position, for the asset class when one was asked about. Empty when the broker accepts no short sales. */
+    public var supportedShortOrderTypes: [OrderType]
+    /** The time in force values an open order can be changed to. Empty when the broker cannot change it. */
+    public var supportedModifyTimeInForces: [TimeInForce]
+    /** The statuses in which the broker refuses to modify an order that is still open. */
+    public var nonModifiableOrderStatuses: [OrderStatus]
+    /** The order types the broker cannot modify, whatever their status. */
+    public var nonModifiableOrderTypes: [OrderType]
+    /** The smallest trailing stop percent the broker accepts. Null when TradersPost knows of no limit, or the broker takes no trailing stop for the asset class. A decimal string. */
+    public var trailingStopMinPercent: String?
+    /** The largest trailing stop percent the broker accepts. Null when TradersPost knows of no limit, or the broker takes no trailing stop for the asset class. A decimal string. */
+    public var trailingStopMaxPercent: String?
+    /** Whether a trailing stop percent must be a whole number. */
+    public var trailingStopWholePercent: Bool
+    /** The most decimal places a quantity can have. 0 when the broker accepts whole quantities only. */
+    public var fractionalMaxDecimals: Int
+    /** The smallest order value the broker accepts for the asset class asked about, in US dollars. Null when TradersPost knows of no minimum, or no asset class was asked about. A decimal string. */
+    public var minOrderNotional: String?
+    /** The currencies a crypto pair can be quoted in, such as USD or USDT. Empty for a broker with no choice of one. */
+    public var supportedQuoteCurrencies: [QuoteCurrency]
+    /** The quote currency of a crypto symbol that names none, unless the connection sets another. Null for a broker with no choice of one. */
+    public var defaultQuoteCurrency: QuoteCurrency?
+    /** Whether an extended hours order can be good until canceled. False when the broker takes no extended hours order, or no `gtc` order, for the asset class. */
+    public var supportsGtcExtendedHours: Bool
+    /** Whether a market order can be good until canceled. False when the broker takes no `gtc` order for the asset class. */
+    public var supportsGtcMarket: Bool
+    /** Whether an order that opens a short position can be good until canceled. False when the broker cannot short, or takes no `gtc` order, for the asset class. */
+    public var supportsGtcSellShort: Bool
+    /** Whether the broker holds an order sent while the market is closed until it opens. When false, the broker may refuse it. */
+    public var supportsQueueingAfterClose: Bool
+    /** Whether the broker takes several orders or cancels at the same time. When false, TradersPost sends them one after another. */
+    public var supportsMultipleOrdersAtOnce: Bool
+    /** Whether a strategy subscription at the broker can submit its trades without approval. */
+    public var supportsAutoSubmit: Bool
+    /** The asset classes in which one order can close a position and open the other side. */
+    public var nettingAssetClasses: [AssetClass]
+    /** The mode TradersPost uses for the broker when none is chosen. */
+    public var defaultMode: TradingMode
+    /** Whether a person chooses paper or live when they connect the broker. */
+    public var requiresModeChoice: Bool
+    /** Whether one connection to the broker has both paper and live. */
+    public var supportsBothModes: Bool
+    /** Whether a connection to the broker can be the market data source of a TradersPost Paper account. */
+    public var isMarketDataSource: Bool
+    /** The support email address of the broker. Null when TradersPost has none. */
+    public var supportEmail: String?
+    /** The symbol TradersPost starts with for the asset class asked about, such as ETH-USD. Null when the broker has none, or no asset class was asked about. */
+    public var defaultSymbol: String?
+    /** Whether an account at the broker can subscribe to a strategy of another TradersPost account. */
+    public var supportsStrategySubscribing: Bool
+    /** Whether such a subscription can submit its trades without approval. */
+    public var supportsStrategySubscribingAutoSubmit: Bool
+    /** The asset classes the broker streams quotes of. */
+    public var liveQuoteAssetClasses: [TickerAssetClass]
+    /** The modes the broker streams quotes in. */
+    public var liveQuoteModes: [TradingMode]
+    /** The modes in which the streamed quotes of the broker are not real time. */
+    public var delayedLiveQuoteModes: [TradingMode]
+    /** The modes the broker streams the order updates of an account in. */
+    public var liveTradeUpdateModes: [TradingMode]
+    /** The asset classes `GET /v1/connection-accounts/{id}/bars` has candlesticks of at the broker. For any other it is refused with `bars_not_available`. For TradersPost Paper these are the ones of TradersPost's market data: an account with a market data source of its own has those of that source. */
+    public var historicalBarAssetClasses: [TickerAssetClass]
+    /** The asset classes the broker streams candlesticks of, in the modes it streams real-time quotes in. Empty for TradersPost Paper, whose accounts stream those of a market data source. The `channels` of a streaming session say whether one account streams `bars`. */
+    public var liveBarAssetClasses: [TickerAssetClass]
 
-    public init(id: String, slug: String, name: String, modes: [TradingMode], assetClasses: [AssetClass], supportsOauth: Bool, supportsShorting: Bool, supportsFractional: Bool, supportsQuotes: Bool, supportsTrailingStop: Bool, bracketOrdersEnabled: Bool, supportedOrderTypes: [OrderType], timeInForces: [TimeInForce], defaultTimeInForce: TimeInForce, orderClasses: [OrderClass], extendedHours: Bool, optionsSupport: Bool, indexOptionsSupport: Bool, futuresSupport: Bool, trailingStopLegSupport: Bool, supportedModifyFields: [ModifiableOrderField], modifyReturnsNewOrderId: Bool) {
+    public init(id: String, slug: String, name: String, modes: [TradingMode], assetClasses: [AssetClass], supportsOauth: Bool, supportsShorting: Bool, supportsFractional: Bool, supportsQuotes: Bool, supportsTrailingStop: Bool, bracketOrdersEnabled: Bool, supportedOrderTypes: [OrderType], timeInForces: [TimeInForce], defaultTimeInForce: TimeInForce, orderClasses: [OrderClass], extendedHours: Bool, optionsSupport: Bool, indexOptionsSupport: Bool, futuresSupport: Bool, trailingStopLegSupport: Bool, supportedModifyFields: [ModifiableOrderField], modifyReturnsNewOrderId: Bool, supportsAccountCashBalance: Bool, supportsAccountBuyingPower: Bool, supportsPositionPl: Bool, supportsPositionDayPl: Bool, supportsPositionAverageEntryPrice: Bool, supportsBulkCancelOrders: Bool, supportsBulkClosePositions: Bool, supportsLiveQuotes: Bool, supportsLiveTradeUpdates: Bool, supportsAccountDayPl: Bool, supportsAccountOpenPl: Bool, supportsAccountTrailingDrawdown: Bool, equityIncludesOpenPl: Bool, supportsClosedOrders: Bool, supportsFills: Bool, supportsOrderById: Bool, supportsCancelOrdersOnClose: Bool, reportsOrderFees: Bool, modesWithoutOrderFees: [TradingMode], supportedOrderStatuses: [OrderStatus], supportedEntryOrderTypes: [OrderType], supportedShortOrderTypes: [OrderType], supportedModifyTimeInForces: [TimeInForce], nonModifiableOrderStatuses: [OrderStatus], nonModifiableOrderTypes: [OrderType], trailingStopMinPercent: String?, trailingStopMaxPercent: String?, trailingStopWholePercent: Bool, fractionalMaxDecimals: Int, minOrderNotional: String?, supportedQuoteCurrencies: [QuoteCurrency], defaultQuoteCurrency: QuoteCurrency?, supportsGtcExtendedHours: Bool, supportsGtcMarket: Bool, supportsGtcSellShort: Bool, supportsQueueingAfterClose: Bool, supportsMultipleOrdersAtOnce: Bool, supportsAutoSubmit: Bool, nettingAssetClasses: [AssetClass], defaultMode: TradingMode, requiresModeChoice: Bool, supportsBothModes: Bool, isMarketDataSource: Bool, supportEmail: String?, defaultSymbol: String?, supportsStrategySubscribing: Bool, supportsStrategySubscribingAutoSubmit: Bool, liveQuoteAssetClasses: [TickerAssetClass], liveQuoteModes: [TradingMode], delayedLiveQuoteModes: [TradingMode], liveTradeUpdateModes: [TradingMode], historicalBarAssetClasses: [TickerAssetClass], liveBarAssetClasses: [TickerAssetClass]) {
         self.id = id
         self.slug = slug
         self.name = name
@@ -78,6 +184,59 @@ public struct BrokerCapabilities: Sendable, ModelBuilder, Codable, Hashable {
         self.trailingStopLegSupport = trailingStopLegSupport
         self.supportedModifyFields = supportedModifyFields
         self.modifyReturnsNewOrderId = modifyReturnsNewOrderId
+        self.supportsAccountCashBalance = supportsAccountCashBalance
+        self.supportsAccountBuyingPower = supportsAccountBuyingPower
+        self.supportsPositionPl = supportsPositionPl
+        self.supportsPositionDayPl = supportsPositionDayPl
+        self.supportsPositionAverageEntryPrice = supportsPositionAverageEntryPrice
+        self.supportsBulkCancelOrders = supportsBulkCancelOrders
+        self.supportsBulkClosePositions = supportsBulkClosePositions
+        self.supportsLiveQuotes = supportsLiveQuotes
+        self.supportsLiveTradeUpdates = supportsLiveTradeUpdates
+        self.supportsAccountDayPl = supportsAccountDayPl
+        self.supportsAccountOpenPl = supportsAccountOpenPl
+        self.supportsAccountTrailingDrawdown = supportsAccountTrailingDrawdown
+        self.equityIncludesOpenPl = equityIncludesOpenPl
+        self.supportsClosedOrders = supportsClosedOrders
+        self.supportsFills = supportsFills
+        self.supportsOrderById = supportsOrderById
+        self.supportsCancelOrdersOnClose = supportsCancelOrdersOnClose
+        self.reportsOrderFees = reportsOrderFees
+        self.modesWithoutOrderFees = modesWithoutOrderFees
+        self.supportedOrderStatuses = supportedOrderStatuses
+        self.supportedEntryOrderTypes = supportedEntryOrderTypes
+        self.supportedShortOrderTypes = supportedShortOrderTypes
+        self.supportedModifyTimeInForces = supportedModifyTimeInForces
+        self.nonModifiableOrderStatuses = nonModifiableOrderStatuses
+        self.nonModifiableOrderTypes = nonModifiableOrderTypes
+        self.trailingStopMinPercent = trailingStopMinPercent
+        self.trailingStopMaxPercent = trailingStopMaxPercent
+        self.trailingStopWholePercent = trailingStopWholePercent
+        self.fractionalMaxDecimals = fractionalMaxDecimals
+        self.minOrderNotional = minOrderNotional
+        self.supportedQuoteCurrencies = supportedQuoteCurrencies
+        self.defaultQuoteCurrency = defaultQuoteCurrency
+        self.supportsGtcExtendedHours = supportsGtcExtendedHours
+        self.supportsGtcMarket = supportsGtcMarket
+        self.supportsGtcSellShort = supportsGtcSellShort
+        self.supportsQueueingAfterClose = supportsQueueingAfterClose
+        self.supportsMultipleOrdersAtOnce = supportsMultipleOrdersAtOnce
+        self.supportsAutoSubmit = supportsAutoSubmit
+        self.nettingAssetClasses = nettingAssetClasses
+        self.defaultMode = defaultMode
+        self.requiresModeChoice = requiresModeChoice
+        self.supportsBothModes = supportsBothModes
+        self.isMarketDataSource = isMarketDataSource
+        self.supportEmail = supportEmail
+        self.defaultSymbol = defaultSymbol
+        self.supportsStrategySubscribing = supportsStrategySubscribing
+        self.supportsStrategySubscribingAutoSubmit = supportsStrategySubscribingAutoSubmit
+        self.liveQuoteAssetClasses = liveQuoteAssetClasses
+        self.liveQuoteModes = liveQuoteModes
+        self.delayedLiveQuoteModes = delayedLiveQuoteModes
+        self.liveTradeUpdateModes = liveTradeUpdateModes
+        self.historicalBarAssetClasses = historicalBarAssetClasses
+        self.liveBarAssetClasses = liveBarAssetClasses
     }
 
     public enum CodingKeys: String, CodingKey, CaseIterable {
@@ -103,6 +262,59 @@ public struct BrokerCapabilities: Sendable, ModelBuilder, Codable, Hashable {
         case trailingStopLegSupport = "trailing_stop_leg_support"
         case supportedModifyFields = "supported_modify_fields"
         case modifyReturnsNewOrderId = "modify_returns_new_order_id"
+        case supportsAccountCashBalance = "supports_account_cash_balance"
+        case supportsAccountBuyingPower = "supports_account_buying_power"
+        case supportsPositionPl = "supports_position_pl"
+        case supportsPositionDayPl = "supports_position_day_pl"
+        case supportsPositionAverageEntryPrice = "supports_position_average_entry_price"
+        case supportsBulkCancelOrders = "supports_bulk_cancel_orders"
+        case supportsBulkClosePositions = "supports_bulk_close_positions"
+        case supportsLiveQuotes = "supports_live_quotes"
+        case supportsLiveTradeUpdates = "supports_live_trade_updates"
+        case supportsAccountDayPl = "supports_account_day_pl"
+        case supportsAccountOpenPl = "supports_account_open_pl"
+        case supportsAccountTrailingDrawdown = "supports_account_trailing_drawdown"
+        case equityIncludesOpenPl = "equity_includes_open_pl"
+        case supportsClosedOrders = "supports_closed_orders"
+        case supportsFills = "supports_fills"
+        case supportsOrderById = "supports_order_by_id"
+        case supportsCancelOrdersOnClose = "supports_cancel_orders_on_close"
+        case reportsOrderFees = "reports_order_fees"
+        case modesWithoutOrderFees = "modes_without_order_fees"
+        case supportedOrderStatuses = "supported_order_statuses"
+        case supportedEntryOrderTypes = "supported_entry_order_types"
+        case supportedShortOrderTypes = "supported_short_order_types"
+        case supportedModifyTimeInForces = "supported_modify_time_in_forces"
+        case nonModifiableOrderStatuses = "non_modifiable_order_statuses"
+        case nonModifiableOrderTypes = "non_modifiable_order_types"
+        case trailingStopMinPercent = "trailing_stop_min_percent"
+        case trailingStopMaxPercent = "trailing_stop_max_percent"
+        case trailingStopWholePercent = "trailing_stop_whole_percent"
+        case fractionalMaxDecimals = "fractional_max_decimals"
+        case minOrderNotional = "min_order_notional"
+        case supportedQuoteCurrencies = "supported_quote_currencies"
+        case defaultQuoteCurrency = "default_quote_currency"
+        case supportsGtcExtendedHours = "supports_gtc_extended_hours"
+        case supportsGtcMarket = "supports_gtc_market"
+        case supportsGtcSellShort = "supports_gtc_sell_short"
+        case supportsQueueingAfterClose = "supports_queueing_after_close"
+        case supportsMultipleOrdersAtOnce = "supports_multiple_orders_at_once"
+        case supportsAutoSubmit = "supports_auto_submit"
+        case nettingAssetClasses = "netting_asset_classes"
+        case defaultMode = "default_mode"
+        case requiresModeChoice = "requires_mode_choice"
+        case supportsBothModes = "supports_both_modes"
+        case isMarketDataSource = "is_market_data_source"
+        case supportEmail = "support_email"
+        case defaultSymbol = "default_symbol"
+        case supportsStrategySubscribing = "supports_strategy_subscribing"
+        case supportsStrategySubscribingAutoSubmit = "supports_strategy_subscribing_auto_submit"
+        case liveQuoteAssetClasses = "live_quote_asset_classes"
+        case liveQuoteModes = "live_quote_modes"
+        case delayedLiveQuoteModes = "delayed_live_quote_modes"
+        case liveTradeUpdateModes = "live_trade_update_modes"
+        case historicalBarAssetClasses = "historical_bar_asset_classes"
+        case liveBarAssetClasses = "live_bar_asset_classes"
     }
 
     // Encodable protocol methods
@@ -131,6 +343,59 @@ public struct BrokerCapabilities: Sendable, ModelBuilder, Codable, Hashable {
         try container.encode(trailingStopLegSupport, forKey: .trailingStopLegSupport)
         try container.encode(supportedModifyFields, forKey: .supportedModifyFields)
         try container.encode(modifyReturnsNewOrderId, forKey: .modifyReturnsNewOrderId)
+        try container.encode(supportsAccountCashBalance, forKey: .supportsAccountCashBalance)
+        try container.encode(supportsAccountBuyingPower, forKey: .supportsAccountBuyingPower)
+        try container.encode(supportsPositionPl, forKey: .supportsPositionPl)
+        try container.encode(supportsPositionDayPl, forKey: .supportsPositionDayPl)
+        try container.encode(supportsPositionAverageEntryPrice, forKey: .supportsPositionAverageEntryPrice)
+        try container.encode(supportsBulkCancelOrders, forKey: .supportsBulkCancelOrders)
+        try container.encode(supportsBulkClosePositions, forKey: .supportsBulkClosePositions)
+        try container.encode(supportsLiveQuotes, forKey: .supportsLiveQuotes)
+        try container.encode(supportsLiveTradeUpdates, forKey: .supportsLiveTradeUpdates)
+        try container.encode(supportsAccountDayPl, forKey: .supportsAccountDayPl)
+        try container.encode(supportsAccountOpenPl, forKey: .supportsAccountOpenPl)
+        try container.encode(supportsAccountTrailingDrawdown, forKey: .supportsAccountTrailingDrawdown)
+        try container.encode(equityIncludesOpenPl, forKey: .equityIncludesOpenPl)
+        try container.encode(supportsClosedOrders, forKey: .supportsClosedOrders)
+        try container.encode(supportsFills, forKey: .supportsFills)
+        try container.encode(supportsOrderById, forKey: .supportsOrderById)
+        try container.encode(supportsCancelOrdersOnClose, forKey: .supportsCancelOrdersOnClose)
+        try container.encode(reportsOrderFees, forKey: .reportsOrderFees)
+        try container.encode(modesWithoutOrderFees, forKey: .modesWithoutOrderFees)
+        try container.encode(supportedOrderStatuses, forKey: .supportedOrderStatuses)
+        try container.encode(supportedEntryOrderTypes, forKey: .supportedEntryOrderTypes)
+        try container.encode(supportedShortOrderTypes, forKey: .supportedShortOrderTypes)
+        try container.encode(supportedModifyTimeInForces, forKey: .supportedModifyTimeInForces)
+        try container.encode(nonModifiableOrderStatuses, forKey: .nonModifiableOrderStatuses)
+        try container.encode(nonModifiableOrderTypes, forKey: .nonModifiableOrderTypes)
+        try container.encode(trailingStopMinPercent, forKey: .trailingStopMinPercent)
+        try container.encode(trailingStopMaxPercent, forKey: .trailingStopMaxPercent)
+        try container.encode(trailingStopWholePercent, forKey: .trailingStopWholePercent)
+        try container.encode(fractionalMaxDecimals, forKey: .fractionalMaxDecimals)
+        try container.encode(minOrderNotional, forKey: .minOrderNotional)
+        try container.encode(supportedQuoteCurrencies, forKey: .supportedQuoteCurrencies)
+        try container.encode(defaultQuoteCurrency, forKey: .defaultQuoteCurrency)
+        try container.encode(supportsGtcExtendedHours, forKey: .supportsGtcExtendedHours)
+        try container.encode(supportsGtcMarket, forKey: .supportsGtcMarket)
+        try container.encode(supportsGtcSellShort, forKey: .supportsGtcSellShort)
+        try container.encode(supportsQueueingAfterClose, forKey: .supportsQueueingAfterClose)
+        try container.encode(supportsMultipleOrdersAtOnce, forKey: .supportsMultipleOrdersAtOnce)
+        try container.encode(supportsAutoSubmit, forKey: .supportsAutoSubmit)
+        try container.encode(nettingAssetClasses, forKey: .nettingAssetClasses)
+        try container.encode(defaultMode, forKey: .defaultMode)
+        try container.encode(requiresModeChoice, forKey: .requiresModeChoice)
+        try container.encode(supportsBothModes, forKey: .supportsBothModes)
+        try container.encode(isMarketDataSource, forKey: .isMarketDataSource)
+        try container.encode(supportEmail, forKey: .supportEmail)
+        try container.encode(defaultSymbol, forKey: .defaultSymbol)
+        try container.encode(supportsStrategySubscribing, forKey: .supportsStrategySubscribing)
+        try container.encode(supportsStrategySubscribingAutoSubmit, forKey: .supportsStrategySubscribingAutoSubmit)
+        try container.encode(liveQuoteAssetClasses, forKey: .liveQuoteAssetClasses)
+        try container.encode(liveQuoteModes, forKey: .liveQuoteModes)
+        try container.encode(delayedLiveQuoteModes, forKey: .delayedLiveQuoteModes)
+        try container.encode(liveTradeUpdateModes, forKey: .liveTradeUpdateModes)
+        try container.encode(historicalBarAssetClasses, forKey: .historicalBarAssetClasses)
+        try container.encode(liveBarAssetClasses, forKey: .liveBarAssetClasses)
     }
 }
 

@@ -7,7 +7,7 @@
 
 import Foundation
 
-/** The broker's own current quotes of many symbols, read live in one call. A symbol the broker has no quote for is listed in `missing` and the quotes it did return still come back, in the order asked. A symbol asked twice is quoted once. */
+/** The current quotes of many symbols from the broker connection, read live in one call. A symbol the broker has no quote for is listed in `missing` and the quotes it did return still come back, in the order asked. A symbol asked twice is quoted once. */
 public struct QuoteList: Sendable, ModelBuilder, Codable, Hashable {
 
     /** The quotes the broker returned, in the order the symbols were asked. */

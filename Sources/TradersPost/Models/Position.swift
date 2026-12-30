@@ -16,16 +16,32 @@ public struct Position: Sendable, ModelBuilder, Codable, Hashable {
     public var assetClass: AssetClass
     /** long or short. */
     public var side: PositionSide
-    /** The size of the position, always positive. A decimal string. */
+    /** The size of the position, negative for a short, as the stream sends it. A decimal string. */
     public var quantity: String
-    /** The average price the position was entered at. A decimal string. */
-    public var averageEntryPrice: String
+    /** The average price the position was entered at. Null when the broker does not say, as for a crypto wallet balance. A decimal string. */
+    public var averageEntryPrice: String?
     /** The price of one unit at the broker when the position was read. Null when the broker gives none. A decimal string. */
     public var currentPrice: String?
-    /** The profit or loss on the position at the broker's current price. Negative for a loss. A decimal string. */
-    public var unrealizedPl: String
-    /** What the position is worth at the broker's current price. A decimal string. */
-    public var marketValue: String
+    /** The profit or loss on the position at the broker's current price. Negative for a loss. Null when the broker does not report it. A decimal string. */
+    public var unrealizedPl: String?
+    /** What the position is worth at the broker's current price, negative for a short. Null when the broker gives none. A decimal string. */
+    public var marketValue: String?
+    /** What the position cost, negative for a short; for a future it includes the point value. Null when the broker gives none. A decimal string. */
+    public var costBasis: String?
+    /** The price of one unit at the previous close; for TradeStation, the price today's profit or loss is measured from, which is the entry price for a position opened today. Null when the broker gives none. A decimal string. */
+    public var lastdayPrice: String?
+    /** The profit or loss on the position today. Null when the broker does not report it. A decimal string. */
+    public var unrealizedIntradayPl: String?
+    /** The currency market value, cost basis and profit or loss are in. Null when not known. */
+    public var valueCurrency: String?
+    /** The value of a price move of 1 for one unit: a futures contract's multiplier, 100 for an option, 1 for stocks, spot crypto and forex. Null when not known. A decimal string. */
+    public var pointValue: String?
+    /** The smallest price increment of the symbol. Null when not known. A decimal string. */
+    public var minMove: String?
+    /** The broker's id of the instrument. Null when the broker gives none. */
+    public var assetId: String?
+    /** The id of the ticker of the symbol. Null when there is none. */
+    public var tickerId: String?
     /** The symbol of the instrument an option is on. Null for a position that is not an option. */
     public var underlyingSymbol: String?
     /** The strike price of an option. A decimal string. Null for a position that is not an option. */
@@ -35,7 +51,7 @@ public struct Position: Sendable, ModelBuilder, Codable, Hashable {
     /** The expiration day of an option, as YYYY-MM-DD. Null for a position that is not an option. */
     public var expirationDate: String?
 
-    public init(symbol: String, assetClass: AssetClass, side: PositionSide, quantity: String, averageEntryPrice: String, currentPrice: String?, unrealizedPl: String, marketValue: String, underlyingSymbol: String?, strikePrice: String?, optionType: OptionType?, expirationDate: String?) {
+    public init(symbol: String, assetClass: AssetClass, side: PositionSide, quantity: String, averageEntryPrice: String?, currentPrice: String?, unrealizedPl: String?, marketValue: String?, costBasis: String?, lastdayPrice: String?, unrealizedIntradayPl: String?, valueCurrency: String?, pointValue: String?, minMove: String?, assetId: String?, tickerId: String?, underlyingSymbol: String?, strikePrice: String?, optionType: OptionType?, expirationDate: String?) {
         self.symbol = symbol
         self.assetClass = assetClass
         self.side = side
@@ -44,6 +60,14 @@ public struct Position: Sendable, ModelBuilder, Codable, Hashable {
         self.currentPrice = currentPrice
         self.unrealizedPl = unrealizedPl
         self.marketValue = marketValue
+        self.costBasis = costBasis
+        self.lastdayPrice = lastdayPrice
+        self.unrealizedIntradayPl = unrealizedIntradayPl
+        self.valueCurrency = valueCurrency
+        self.pointValue = pointValue
+        self.minMove = minMove
+        self.assetId = assetId
+        self.tickerId = tickerId
         self.underlyingSymbol = underlyingSymbol
         self.strikePrice = strikePrice
         self.optionType = optionType
@@ -59,6 +83,14 @@ public struct Position: Sendable, ModelBuilder, Codable, Hashable {
         case currentPrice = "current_price"
         case unrealizedPl = "unrealized_pl"
         case marketValue = "market_value"
+        case costBasis = "cost_basis"
+        case lastdayPrice = "lastday_price"
+        case unrealizedIntradayPl = "unrealized_intraday_pl"
+        case valueCurrency = "value_currency"
+        case pointValue = "point_value"
+        case minMove = "min_move"
+        case assetId = "asset_id"
+        case tickerId = "ticker_id"
         case underlyingSymbol = "underlying_symbol"
         case strikePrice = "strike_price"
         case optionType = "option_type"
@@ -77,6 +109,14 @@ public struct Position: Sendable, ModelBuilder, Codable, Hashable {
         try container.encode(currentPrice, forKey: .currentPrice)
         try container.encode(unrealizedPl, forKey: .unrealizedPl)
         try container.encode(marketValue, forKey: .marketValue)
+        try container.encode(costBasis, forKey: .costBasis)
+        try container.encode(lastdayPrice, forKey: .lastdayPrice)
+        try container.encode(unrealizedIntradayPl, forKey: .unrealizedIntradayPl)
+        try container.encode(valueCurrency, forKey: .valueCurrency)
+        try container.encode(pointValue, forKey: .pointValue)
+        try container.encode(minMove, forKey: .minMove)
+        try container.encode(assetId, forKey: .assetId)
+        try container.encode(tickerId, forKey: .tickerId)
         try container.encode(underlyingSymbol, forKey: .underlyingSymbol)
         try container.encode(strikePrice, forKey: .strikePrice)
         try container.encode(optionType, forKey: .optionType)

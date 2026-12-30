@@ -377,7 +377,7 @@ private final class Sessions: @unchecked Sendable {
         if let failure { throw failure }
 
         let json = """
-        {"subprotocol":"\(subprotocol)","endpoints":{"market":{"url":"wss://stream.test/stream/market","ticket":"ticket-\(count)","expires_at":"\(ticketExpiresAt)"},"trading":{"url":"wss://stream.test/stream/trading","ticket":"trading-ticket-\(count)","expires_at":"\(ticketExpiresAt)"}},"accounts":[],"limits":{"max_connections":2,"max_subscriptions":25,"max_symbols":100,"max_message_bytes":16384}}
+        {"subprotocol":"\(subprotocol)","endpoints":{"events":{"url":"wss://stream.test/stream/events","ticket":"events-ticket-\(count)","expires_at":"\(ticketExpiresAt)"},"market":{"url":"wss://stream.test/stream/market","ticket":"ticket-\(count)","expires_at":"\(ticketExpiresAt)"},"trading":{"url":"wss://stream.test/stream/trading","ticket":"trading-ticket-\(count)","expires_at":"\(ticketExpiresAt)"}},"accounts":[],"limits":{"max_connections":2,"max_subscriptions":25,"max_symbols":100,"max_message_bytes":16384}}
         """
 
         return try CodableHelper().jsonDecoder.decode(StreamingSession.self, from: Data(json.utf8))
@@ -412,6 +412,10 @@ private func hello(expiresIn: TimeInterval = 900) -> String {
 }
 
 private let quote = #"{"type":"quote","ts":"2026-01-02T15:04:07Z","subscriptions":["s1"],"source":{"connection_account_id":"5d1a7c93-0b8e-4a26-b7f4-6e3c9d02a148","mode":"paper","broker_slug":"alpaca","platform_broker_slug":"alpaca"},"data":{"symbol":"AAPL","asset_class":"us_equity","bid":"189.10","ask":"189.12","last":"189.11","mark":null,"quoted_at":"2026-01-02T15:04:07Z","status":"realtime","source":null}}"#
+
+private func bar(_ time: String, close: String, closed: Bool, timeframe: String = "1m", session: String = "regular") -> String {
+    #"{"type":"bar","ts":"2026-01-02T15:04:07Z","subscriptions":["s1"],"source":{"source":"massive"},"data":{"symbol":"AAPL","timeframe":"\#(timeframe)","session":"\#(session)","time":"\#(time)","open":"189.10","high":"189.40","low":"189.00","close":"\#(close)","volume":null,"closed":\#(closed)}}"#
+}
 
 final class StreamingTests: XCTestCase {
     private func options(random: @escaping @Sendable () -> Double = { 0 }) -> StreamOptions {
@@ -557,6 +561,86 @@ final class StreamingTests: XCTestCase {
         guard case .message(.accountStatus(let status)) = try await nextEvent(&iterator) else { return XCTFail("expected a status") }
         XCTAssertEqual(status.state, .unrecognized("brand_new_state"))
         XCTAssertEqual(status.account?.platformBrokerSlug, "projectx")
+
+        await stream.close()
+    }
+
+    // MARK: bars
+
+    func testBarsAreSubscribedToWithTheirTimeframeAndSessionAgainAfterAReconnect() async throws {
+        let first = FakeConnection()
+        let second = FakeConnection()
+        let clock = ManualClock()
+        let bars = StreamSubscription.bars(["AAPL"], timeframe: ._1m, session: .extended, accounts: .only(["a1"]))
+        let stream = stream(FakeTransport([.connection(first), .connection(second)]), clock: clock, subscriptions: [bars])
+        var iterator = stream.makeAsyncIterator()
+
+        first.push(hello())
+        _ = try await nextEvent(&iterator)
+        await until("the subscribe") { first.sent.count >= 1 }
+        XCTAssertEqual(first.sent, [#"{"accounts":["a1"],"channels":["bars"],"id":"s1","op":"subscribe","session":"extended","symbols":["AAPL"],"timeframe":"1m"}"#])
+
+        try await reconnect(&iterator, first, second, clock)
+        await until("the second subscribe") { second.sent.count >= 1 }
+        XCTAssertEqual(second.sent, first.sent)
+
+        await stream.close()
+    }
+
+    func testBarsWithoutSymbolsOrATimeframeAreRefusedAndQuotesSendNoTimeframe() async throws {
+        let live = stream(FakeTransport([.connection(FakeConnection())]))
+
+        for (refused, word) in [(StreamSubscription.bars([], timeframe: ._1m), "symbol"), (StreamSubscription(channels: [.bars], symbols: ["AAPL"]), "timeframe")] {
+            do {
+                _ = try await live.subscribe(refused)
+                XCTFail("\(refused) was added")
+            } catch let error as TradersPostStreamError {
+                XCTAssertEqual(error.kind, .invalidCommand)
+                XCTAssertTrue(error.message.contains(word), error.message)
+            }
+        }
+
+        await live.close()
+
+        let quotes = StreamSubscription(channels: [.quotes], symbols: ["AAPL"], timeframe: ._1m, session: .regular)
+        XCTAssertEqual(quotes.command(id: "s1"), StreamSubscription.quotes(["AAPL"]).command(id: "s1"))
+    }
+
+    func testABarIsTheRestBarWithItsSeriesAndKeepsValuesItDoesNotKnow() throws {
+        guard case .bar(let update) = StreamMessage.decode(bar("2026-01-02T15:04:00Z", close: "189.20", closed: false, timeframe: "2h", session: "overnight")) else { return XCTFail("expected a bar") }
+
+        XCTAssertEqual(update.bar, Bar(time: start.addingTimeInterval(-6), _open: "189.10", high: "189.40", low: "189.00", close: "189.20", volume: nil))
+        XCTAssertEqual(update.symbol, "AAPL")
+        XCTAssertEqual(update.timeframe, .unrecognized("2h"))
+        XCTAssertEqual(update.session, .unrecognized("overnight"))
+        XCTAssertFalse(update.closed)
+        XCTAssertEqual(update.source.source, "massive")
+
+        for text in [#"{"type":"bar"}"#, #"{"type":"bar","ts":"2026-01-02T15:04:07Z","source":{},"data":{"symbol":"AAPL"}}"#] {
+            guard case .unknown(let broken) = StreamMessage.decode(text) else { return XCTFail("\(text) was read") }
+            XCTAssertEqual(broken.type, "bar")
+        }
+    }
+
+    func testASlowConsumerReadsEveryBarInOrder() async throws {
+        let connection = FakeConnection()
+        var options = self.options()
+        options.queueLimit = 1
+        let stream = stream(FakeTransport([.connection(connection)]), subscriptions: [.bars(["AAPL"], timeframe: ._1m)], options: options)
+        var iterator = stream.makeAsyncIterator()
+
+        connection.push(hello())
+        connection.push(bar("2026-01-02T15:04:00Z", close: "1", closed: false))
+        connection.push(bar("2026-01-02T15:04:00Z", close: "2", closed: true))
+        connection.push(bar("2026-01-02T15:05:00Z", close: "3", closed: false))
+        connection.push(bar("2026-01-02T15:05:00Z", close: "4", closed: true))
+
+        var seen: [String] = []
+        _ = try await nextEvent(&iterator)
+        while seen.count < 4, let event = try await nextEvent(&iterator) {
+            if case .message(.bar(let update)) = event { seen.append("\(update.bar.close) \(update.closed)") }
+        }
+        XCTAssertEqual(seen, ["1 false", "2 true", "3 false", "4 true"])
 
         await stream.close()
     }
@@ -985,7 +1069,7 @@ final class StreamingTests: XCTestCase {
         } catch let error as TradersPostStreamError {
             XCTAssertEqual(error.kind, .noScope)
             XCTAssertTrue(error.message.contains("no trading endpoint"), error.message)
-            XCTAssertTrue(error.message.contains("carries quotes only"), error.message)
+            XCTAssertTrue(error.message.contains("carries quotes and bars only"), error.message)
         }
 
         XCTAssertTrue(transport.connects.isEmpty, "nothing is connected and nothing is retried")
@@ -2891,12 +2975,106 @@ final class StreamingTests: XCTestCase {
         await stream.close()
     }
 
+    // MARK: app events
+
+    private let tradeEvent = #"{"type":"trade","ts":"2026-01-02T15:04:05.482Z","subscriptions":["s1"],"stream":"trades","event":"submitted","event_id":"01948a2e-7c31-7d5a-9b64-2f1e8c0a9d37","account_id":"0b9f3c1e-2a54-4c6d-8f10-7a3e5d9c4b21","occurred_at":"2026-01-02T15:04:05Z","data":{"id":"8c2f1f4e-6a1d-4b7a-9a43-0f6b9d2c7e15","subscription_id":"5d1a7c93-0b8e-4a26-b7f4-6e3c9d02a148","strategy_id":"2e7b4a90-1c35-4f82-9d6a-b08c5e13f7a2","status":"submitted"}}"#
+    private let signalEvent = #"{"type":"signal","ts":"2026-01-02T15:04:05.482Z","subscriptions":["s1"],"stream":"signals","event":"created","event_id":"01948a2e-7c31-7d5a-9b64-2f1e8c0a9d38","account_id":"0b9f3c1e-2a54-4c6d-8f10-7a3e5d9c4b21","occurred_at":"2026-01-02T15:04:05Z","data":{"id":"8c2f1f4e-6a1d-4b7a-9a43-0f6b9d2c7e15","webhook_id":"2e7b4a90-1c35-4f82-9d6a-b08c5e13f7a2"}}"#
+
+    func testAppEventsOfAnyKindAreTypedByTheirShape() throws {
+        guard case .appEvent(let trade) = StreamMessage.decode(tradeEvent) else { return XCTFail("expected an app event") }
+        XCTAssertEqual(trade.type, "trade")
+        XCTAssertEqual(trade.stream, .trades)
+        XCTAssertEqual(trade.event, "submitted")
+        XCTAssertEqual(trade.eventId, "01948a2e-7c31-7d5a-9b64-2f1e8c0a9d37")
+        XCTAssertEqual(trade.accountId, "0b9f3c1e-2a54-4c6d-8f10-7a3e5d9c4b21")
+        XCTAssertEqual(trade.occurredAt, ISO8601DateFormatter().date(from: "2026-01-02T15:04:05Z"))
+        XCTAssertEqual(trade.data["status"], "submitted")
+        XCTAssertEqual(trade.subscriptions, ["s1"])
+        XCTAssertNotNil(trade.ts)
+
+        guard case .appEvent(let signal) = StreamMessage.decode(signalEvent) else { return XCTFail("expected an app event") }
+        XCTAssertEqual(signal.stream, .signals)
+        XCTAssertEqual(signal.data["webhook_id"], "2e7b4a90-1c35-4f82-9d6a-b08c5e13f7a2")
+
+        let made = #"{"type":"strategy","stream":"strategies","event":"paused","event_id":"e1","account_id":"a1","occurred_at":"2026-01-02T15:04:05Z","data":{"id":"x","new_key":{"n":1}}}"#
+        guard case .appEvent(let strategy) = StreamMessage.decode(made) else { return XCTFail("expected an app event") }
+        XCTAssertEqual(strategy.type, "strategy")
+        XCTAssertEqual(strategy.stream.rawValue, "strategies")
+        XCTAssertEqual(strategy.data["new_key"], ["n": 1])
+        XCTAssertEqual(strategy.subscriptions, [])
+
+        // Without the whole shape it stays unknown.
+        for text in [made.replacingOccurrences(of: #""event_id":"e1","#, with: ""), made.replacingOccurrences(of: #""data":{"id":"x","new_key":{"n":1}}"#, with: #""data":[]"#)] {
+            guard case .unknown(let unknown) = StreamMessage.decode(text) else { return XCTFail("expected unknown") }
+            XCTAssertNil(unknown.problem)
+        }
+
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let encoded = try encoder.encode(StreamMessage.decode(made))
+        XCTAssertEqual(StreamMessage.decode(String(decoding: encoded, as: UTF8.self)).appEventValue, strategy)
+    }
+
+    func testAnAppEventsSubscriptionNamesItsChannelsAndNoAccounts() throws {
+        let defaults = try command(StreamSubscription.appEvents().command(id: "s1"))
+        XCTAssertEqual(defaults.keys.sorted(), ["channels", "id", "op"])
+        XCTAssertEqual(defaults["channels"] as? [String], ["signals", "trades"])
+
+        let named = try command(StreamSubscription.appEvents([StreamChannel(rawValue: "strategies")]).command(id: "s2"))
+        XCTAssertEqual(named["channels"] as? [String], ["strategies"])
+    }
+
+    func testTheEventsStreamConnectsWithItsOwnTicketAndYieldsTheEvent() async throws {
+        let connection = FakeConnection()
+        let transport = FakeTransport([.connection(connection)])
+        let stream = stream(transport, endpoint: .events, subscriptions: [.appEvents()])
+        var iterator = stream.makeAsyncIterator()
+
+        connection.push(hello())
+        connection.push(tradeEvent)
+        _ = try await nextEvent(&iterator)
+
+        guard case .message(.appEvent(let trade)) = try await nextEvent(&iterator) else { return XCTFail("expected an app event") }
+        XCTAssertEqual(trade.type, "trade")
+
+        let request = try XCTUnwrap(transport.connects.first)
+        XCTAssertEqual(request.url.absoluteString, "wss://stream.test/stream/events")
+        XCTAssertEqual(request.ticket, "events-ticket-1")
+
+        await until("the subscribe") { connection.sent.count >= 1 }
+        XCTAssertEqual(try command(connection.sent[0])["channels"] as? [String], ["signals", "trades"])
+
+        await stream.close()
+    }
+
+    func testAnEventsStreamOfASessionWithoutTheEndpointSaysWhichScopeItNeeds() async throws {
+        let sessions = Sessions()
+        let stream = TradersPostStream(
+            endpoint: .events, subscriptions: [.appEvents()], options: options(),
+            sessions: {
+                var session = try await sessions.open()
+                session.endpoints.events = nil
+                return session
+            },
+            transport: FakeTransport([]), clock: ManualClock()
+        )
+        var iterator = stream.makeAsyncIterator()
+
+        do {
+            _ = try await nextEvent(&iterator)
+            XCTFail("expected a failure")
+        } catch let error as TradersPostStreamError {
+            XCTAssertEqual(error.kind, .noScope)
+            XCTAssertTrue(error.message.contains("stream:events"))
+        }
+    }
+
     // MARK: encoding
 
     func testStreamMessagesCanBeEncodedAndReadBack() throws {
         let position = #"{"type":"position","ts":"2026-01-02T15:04:07Z","subscriptions":["s1"],"connection_account_id":"c1","mode":"paper","broker_slug":"alpaca","platform_broker_slug":"alpaca","seq":2,"data":{"symbol":"AAPL","asset_class":"us_equity","side":"long","quantity":"1","closed":false,"average_entry_price":null}}"#
 
-        for text in [hello(), quote, position] {
+        for text in [hello(), quote, bar("2026-01-02T15:04:00Z", close: "189.20", closed: true), position] {
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
             encoder.outputFormatting = [.sortedKeys]
@@ -2905,6 +3083,7 @@ final class StreamingTests: XCTestCase {
 
             XCTAssertEqual(String(decoding: first, as: UTF8.self), String(decoding: again, as: UTF8.self))
             XCTAssertTrue(String(decoding: first, as: UTF8.self).contains(#""type":"#))
+            if case .unknown = StreamMessage.decode(String(decoding: first, as: UTF8.self)) { XCTFail("not read back: \(text)") }
         }
     }
 }
@@ -2934,6 +3113,14 @@ private func sharedFrames() throws -> [SharedFrame] {
             text: String(decoding: try JSONSerialization.data(withJSONObject: frame, options: [.sortedKeys]), as: UTF8.self),
             expect: try XCTUnwrap(entry["expect"] as? [String: Any])
         )
+    }
+}
+
+private extension StreamMessage {
+    var appEventValue: StreamAppEvent? {
+        if case let .appEvent(event) = self { return event }
+
+        return nil
     }
 }
 
@@ -2975,6 +3162,12 @@ private func factsOf(_ message: StreamMessage) -> [String: Any] {
         ]
     case let .quote(quote):
         return ["type": "quote", "symbol": quote.quote.symbol, "bid": quote.quote.bid ?? null, "ask": quote.quote.ask ?? null, "broker_slug": quote.source.brokerSlug ?? null]
+    case let .bar(update):
+        return [
+            "type": "bar", "symbol": update.symbol, "timeframe": update.timeframe.rawValue, "session": update.session.rawValue,
+            "time": ISO8601DateFormatter().string(from: update.bar.time), "open": update.bar._open, "high": update.bar.high, "low": update.bar.low,
+            "close": update.bar.close, "volume": update.bar.volume ?? null, "closed": update.closed, "broker_slug": update.source.brokerSlug ?? null,
+        ]
     case let .accountStatus(status):
         return ["type": "account.status", "state": status.state.rawValue, "channel": status.channel.rawValue]
     case let .error(error):

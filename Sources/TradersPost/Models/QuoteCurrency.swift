@@ -7,7 +7,7 @@
 
 import Foundation
 
-/** The currency a crypto position is valued in. */
+/** A currency a crypto pair is quoted in, such as the USD of BTC-USD. */
 public enum QuoteCurrency: Sendable, Hashable, Codable, RawRepresentable, CaseIterable {
 
     case dai
