@@ -24,13 +24,13 @@ public struct Order: Sendable, ModelBuilder, Codable, Hashable {
     public var type: OrderType
     /** The status the broker reports, in one spelling (new, partially_filled, filled, canceled, rejected, expired ...). The set depends on the broker and is open: a client keeps a status it does not know and treats it as still working. `draft` is an order a preview planned. */
     public var status: OrderStatus
-    /** The quantity ordered. A decimal string. */
+    /** The quantity ordered. A decimal string. For an order sized in money (`notional`) it is \"0\" while the order works and the filled quantity once it has filled. */
     public var quantity: String
     /** How much has filled so far. A decimal string, \"0\" until something fills. */
     public var filledQuantity: String
     /** The dollar amount of an order sized in dollars. Null for an order sized in units. */
     public var notional: String?
-    /** For an order sized in money, the quantity it implies at its own price (the fill price once something has filled). A decimal string, an estimate and not a fill. Null for an order sized in units, and when no price is known. */
+    /** For an order sized in money, what it is expected to trade while it works: the broker's own figure, or what the money buys at the order's price (the fill price once something has filled). A decimal string, an estimate and not a fill. Null for an order sized in units, for one that has ended, and when neither is known. */
     public var estimatedQuantity: String?
     /** The limit price of a limit or stop_limit order. Null for any other. */
     public var limitPrice: String?

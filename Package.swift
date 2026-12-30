@@ -53,7 +53,7 @@ let package = Package(
             resources: [.copy("real-frames.json"), .copy("oauth-vectors.json")]
         ),
         // The runnable examples: the README quick start, a dry run, another environment and the two streams. CI compiles them and never runs
-        // them: swift build --target QuickstartExample --target DryRunOrderExample --target AnotherEnvironmentExample --target StreamOrdersExample --target StreamQuotesExample --target OAuthSignInExample
+        // them: swift build --target QuickstartExample --target DryRunOrderExample --target AnotherEnvironmentExample --target StreamOrdersExample --target StreamQuotesExample --target StreamAppEventsExample --target OAuthSignInExample
         .executableTarget(
             name: "QuickstartExample",
             dependencies: ["TradersPost"],
@@ -78,6 +78,11 @@ let package = Package(
             name: "StreamQuotesExample",
             dependencies: ["TradersPost"],
             path: "Examples/StreamQuotes"
+        ),
+        .executableTarget(
+            name: "StreamAppEventsExample",
+            dependencies: ["TradersPost"],
+            path: "Examples/StreamAppEvents"
         ),
         .executableTarget(
             name: "OAuthSignInExample",

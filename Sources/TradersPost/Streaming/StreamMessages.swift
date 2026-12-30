@@ -175,7 +175,7 @@ public struct StreamHelloAccount: Sendable, Hashable, Codable {
     }
 }
 
-/// A market data feed of TradersPost (`massive`, `traderspost`) a socket may take quotes from.
+/// A market data feed of TradersPost (`massive`, `traderspost`) a socket may take quotes and bars from.
 public struct StreamHelloSource: Sendable, Hashable, Codable {
     public let source: String
     public let channels: [StreamChannel]
@@ -373,13 +373,13 @@ public struct StreamAccessChanged: Sendable, Hashable, Codable {
     }
 }
 
-/// Where a quote came from: one of your accounts, or a market data feed of TradersPost.
+/// Where a quote or a bar came from: one of your accounts, or a market data feed of TradersPost.
 public struct StreamQuoteSource: Sendable, Hashable, Codable {
     public let connectionAccountId: String?
     public let mode: TradingMode?
     public let brokerSlug: String?
     public let platformBrokerSlug: String?
-    /// The id of the market data feed (`massive`), when the quote is from one.
+    /// The id of the market data feed (`massive`), when it is from one.
     public let source: String?
 
     enum CodingKeys: String, CodingKey {
@@ -401,6 +401,53 @@ public struct StreamQuote: Sendable, Hashable, Codable {
     enum CodingKeys: String, CodingKey {
         case ts, subscriptions, source
         case quote = "data"
+    }
+}
+
+/// A candlestick bar, forming or closed. It is the whole bar: replace the one you hold with the same `bar.time`. A closed bar can be
+/// sent again, corrected. Bars missed while disconnected are not sent again: read them with `client.bars` after the next `hello`.
+public struct StreamBar: Sendable, Hashable, Codable {
+    public let ts: Date
+    public let subscriptions: [String]
+    public let source: StreamQuoteSource
+    /// The symbol as TradersPost reads it.
+    public let symbol: String
+    public let timeframe: BarTimeframe
+    /// The hours the series covers: `.regular` or `.extended` for stocks, `.continuous` for every other market.
+    public let session: BarList.Session
+    /// False while the bar is forming.
+    public let closed: Bool
+    /// The bar, as `client.bars.list` answers it.
+    public let bar: Bar
+
+    enum CodingKeys: String, CodingKey { case ts, subscriptions, source, data }
+    enum DataKeys: String, CodingKey { case symbol, timeframe, session, closed }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(ts, forKey: .ts)
+        try c.encode(subscriptions, forKey: .subscriptions)
+        try c.encode(source, forKey: .source)
+        let data = c.superEncoder(forKey: .data)
+        try bar.encode(to: data)
+        var series = data.container(keyedBy: DataKeys.self)
+        try series.encode(symbol, forKey: .symbol)
+        try series.encode(timeframe, forKey: .timeframe)
+        try series.encode(session, forKey: .session)
+        try series.encode(closed, forKey: .closed)
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        ts = try c.decode(Date.self, forKey: .ts)
+        subscriptions = try c.decodeIfPresent([String].self, forKey: .subscriptions) ?? []
+        source = try c.decode(StreamQuoteSource.self, forKey: .source)
+        bar = try c.decode(Bar.self, forKey: .data)
+        let series = try c.nestedContainer(keyedBy: DataKeys.self, forKey: .data)
+        symbol = try series.decode(String.self, forKey: .symbol)
+        timeframe = try series.decode(BarTimeframe.self, forKey: .timeframe)
+        session = try series.decode(BarList.Session.self, forKey: .session)
+        closed = try series.decode(Bool.self, forKey: .closed)
     }
 }
 
@@ -608,6 +655,46 @@ public struct StreamStatus: Sendable, Hashable, Codable {
     }
 }
 
+/// Something that happened on your TradersPost account, from the events endpoint: a signal received, a trade done. Any frame of this
+/// shape is one, so a new kind of event is read too: `type`, `stream` and `event` are open. There is no replay, and an event may arrive
+/// twice: drop a repeat by `eventId`.
+public struct StreamAppEvent: Sendable, Hashable, Codable {
+    /// The kind, such as `signal` or `trade`.
+    public let type: String
+    /// The channel, such as `signals` or `trades`.
+    public let stream: StreamChannel
+    /// What happened, such as `created` or `submitted`.
+    public let event: String
+    public let eventId: String
+    /// The id of your TradersPost account.
+    public let accountId: String
+    public let occurredAt: Date
+    /// The ids to read it with, such as `id` and `subscription_id`; keys this version does not know are kept.
+    public let data: [String: JSONValue]
+    public let subscriptions: [String]
+    public let ts: Date?
+
+    enum CodingKeys: String, CodingKey {
+        case type, stream, event, data, subscriptions, ts
+        case eventId = "event_id"
+        case accountId = "account_id"
+        case occurredAt = "occurred_at"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        type = try c.decode(String.self, forKey: .type)
+        stream = try c.decode(StreamChannel.self, forKey: .stream)
+        event = try c.decode(String.self, forKey: .event)
+        eventId = try c.decode(String.self, forKey: .eventId)
+        accountId = try c.decode(String.self, forKey: .accountId)
+        occurredAt = try c.decode(Date.self, forKey: .occurredAt)
+        data = try c.decode([String: JSONValue].self, forKey: .data)
+        subscriptions = try c.decodeIfPresent([String].self, forKey: .subscriptions) ?? []
+        ts = try c.decodeIfPresent(Date.self, forKey: .ts)
+    }
+}
+
 /// A message this version does not know, or one it knows but could not read: the type and the JSON as it came. A stream never fails
 /// on one.
 public struct StreamUnknownMessage: Sendable, Hashable, Encodable {
@@ -629,11 +716,13 @@ public enum StreamMessage: Sendable {
     case goodbye(StreamGoodbye)
     case accessChanged(StreamAccessChanged)
     case quote(StreamQuote)
+    case bar(StreamBar)
     case order(StreamOrderUpdate)
     case position(StreamPositionUpdate)
     case snapshot(StreamSnapshot)
     case accountStatus(StreamStatus)
     case sourceStatus(StreamStatus)
+    case appEvent(StreamAppEvent)
     case unknown(StreamUnknownMessage)
 }
 
@@ -647,6 +736,11 @@ extension StreamMessage: Encodable {
             return try message.raw.encode(to: encoder)
         }
 
+        // Its `type` is one of its own members.
+        if case let .appEvent(event) = self {
+            return try event.encode(to: encoder)
+        }
+
         let (type, payload): (String, any Encodable) = switch self {
         case let .hello(value): ("hello", value)
         case let .subscribed(value): ("subscribed", value)
@@ -658,11 +752,13 @@ extension StreamMessage: Encodable {
         case let .goodbye(value): ("goodbye", value)
         case let .accessChanged(value): ("access.changed", value)
         case let .quote(value): ("quote", value)
+        case let .bar(value): ("bar", value)
         case let .order(value): ("order", value)
         case let .position(value): ("position", value)
         case let .snapshot(value): ("snapshot", value)
         case let .accountStatus(value): ("account.status", value)
         case let .sourceStatus(value): ("source.status", value)
+        case let .appEvent(value): (value.type, value)
         case let .unknown(value): ("unknown", value)
         }
 
@@ -701,12 +797,17 @@ enum StreamMessageParser {
             case "goodbye": return .goodbye(try decoder.decode(StreamGoodbye.self, from: data))
             case "access.changed": return .accessChanged(try decoder.decode(StreamAccessChanged.self, from: data))
             case "quote": return .quote(try decoder.decode(StreamQuote.self, from: data))
+            case "bar": return .bar(try decoder.decode(StreamBar.self, from: data))
             case "order": return .order(try decoder.decode(StreamOrderUpdate.self, from: data))
             case "position": return .position(try decoder.decode(StreamPositionUpdate.self, from: data))
             case "snapshot": return .snapshot(try decoder.decode(StreamSnapshot.self, from: data))
             case "account.status": return .accountStatus(try decoder.decode(StreamStatus.self, from: data))
             case "source.status": return .sourceStatus(try decoder.decode(StreamStatus.self, from: data))
-            default: return unknown(type: type, data: data, problem: nil, decoder: decoder)
+            default:
+                // App events are told by their shape, so that a new kind needs no new version.
+                if let event = try? decoder.decode(StreamAppEvent.self, from: data) { return .appEvent(event) }
+
+                return unknown(type: type, data: data, problem: nil, decoder: decoder)
             }
         } catch {
             return unknown(type: type, data: data, problem: String(describing: error), decoder: decoder)

@@ -38,9 +38,11 @@ public struct Scope: RawRepresentable, Hashable, Sendable, Codable, ExpressibleB
     public static let writeTradingLive = Scope(rawValue: "write:trading:live")
     public static let streamMarket = Scope(rawValue: "stream:market")
     public static let streamTrading = Scope(rawValue: "stream:trading")
+    /// App events (signals, trades) on the events stream. Not in `defaults`: a server without it refuses the whole sign-in.
+    public static let streamEvents = Scope(rawValue: "stream:events")
 
-    /// The scopes to ask for when the app has no reason to ask for more: everything except trading with real money, which an app asks for
-    /// on purpose with `writeTradingLive`.
+    /// The scopes to ask for when the app has no reason to ask for more: everything except trading with real money and app events, which an app
+    /// asks for on purpose with `writeTradingLive` and `streamEvents`.
     public static let defaults: [Scope] = [.readAccount, .readTrading, .writeConfig, .writeTradingPaper, .streamMarket, .streamTrading]
 
     static func join(_ scopes: [Scope]) -> String {
@@ -112,7 +114,8 @@ public struct OAuthError: Error, Sendable, LocalizedError, CustomDebugStringConv
 
 /// The app and the server the OAuth helpers talk for.
 public struct OAuthConfig: Sendable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
-    /// The API address (`TradersPostClient.defaultBaseURL` when nil). The token and registration endpoints are found under it unless named below.
+    /// The API address (`TradersPostClient.defaultBaseURL` when nil). The token, registration and revocation endpoints are found
+    /// under it unless named below.
     public var baseURL: String?
     /// The app: a registered id, or the https address of its client metadata document.
     public var clientID: String
@@ -134,6 +137,7 @@ public struct OAuthConfig: Sendable, CustomStringConvertible, CustomDebugStringC
     public var authorizationEndpoint: String?
     public var tokenEndpoint: String?
     public var registrationEndpoint: String?
+    public var revocationEndpoint: String?
     /// Certificate authorities to trust besides the system's, as `trustedCertificates:` of the client: a private CA. Not together with
     /// `session:`, and Apple platforms only (on Linux add the CA to the system store).
     public var trustedCertificates: TrustedCertificates?
@@ -148,7 +152,8 @@ public struct OAuthConfig: Sendable, CustomStringConvertible, CustomDebugStringC
         authorizationEndpoint: String? = nil,
         tokenEndpoint: String? = nil,
         registrationEndpoint: String? = nil,
-        trustedCertificates: TrustedCertificates? = nil
+        trustedCertificates: TrustedCertificates? = nil,
+        revocationEndpoint: String? = nil
     ) {
         self.baseURL = baseURL
         self.clientID = clientID
@@ -159,6 +164,7 @@ public struct OAuthConfig: Sendable, CustomStringConvertible, CustomDebugStringC
         self.authorizationEndpoint = authorizationEndpoint
         self.tokenEndpoint = tokenEndpoint
         self.registrationEndpoint = registrationEndpoint
+        self.revocationEndpoint = revocationEndpoint
         self.trustedCertificates = trustedCertificates
     }
 
@@ -179,6 +185,7 @@ public struct OAuthConfig: Sendable, CustomStringConvertible, CustomDebugStringC
         if !metadata.authorizationEndpoint.isEmpty { copy.authorizationEndpoint = metadata.authorizationEndpoint }
         if !metadata.tokenEndpoint.isEmpty { copy.tokenEndpoint = metadata.tokenEndpoint }
         if !metadata.registrationEndpoint.isEmpty { copy.registrationEndpoint = metadata.registrationEndpoint }
+        if !metadata.revocationEndpoint.isEmpty { copy.revocationEndpoint = metadata.revocationEndpoint }
         return copy
     }
 }
@@ -189,6 +196,7 @@ public struct OAuthMetadata: Sendable, Decodable {
     public let authorizationEndpoint: String
     public let tokenEndpoint: String
     public let registrationEndpoint: String
+    public let revocationEndpoint: String
     public let scopesSupported: [Scope]
     public let responseTypesSupported: [String]
     public let grantTypesSupported: [String]
@@ -202,6 +210,7 @@ public struct OAuthMetadata: Sendable, Decodable {
         case authorizationEndpoint = "authorization_endpoint"
         case tokenEndpoint = "token_endpoint"
         case registrationEndpoint = "registration_endpoint"
+        case revocationEndpoint = "revocation_endpoint"
         case scopesSupported = "scopes_supported"
         case responseTypesSupported = "response_types_supported"
         case grantTypesSupported = "grant_types_supported"
@@ -217,6 +226,7 @@ public struct OAuthMetadata: Sendable, Decodable {
         authorizationEndpoint = (try? c.decodeIfPresent(String.self, forKey: .authorizationEndpoint)) ?? ""
         tokenEndpoint = (try? c.decodeIfPresent(String.self, forKey: .tokenEndpoint)) ?? ""
         registrationEndpoint = (try? c.decodeIfPresent(String.self, forKey: .registrationEndpoint)) ?? ""
+        revocationEndpoint = (try? c.decodeIfPresent(String.self, forKey: .revocationEndpoint)) ?? ""
         scopesSupported = (try? c.decodeIfPresent([Scope].self, forKey: .scopesSupported)) ?? []
         responseTypesSupported = (try? c.decodeIfPresent([String].self, forKey: .responseTypesSupported)) ?? []
         grantTypesSupported = (try? c.decodeIfPresent([String].self, forKey: .grantTypesSupported)) ?? []
@@ -229,12 +239,14 @@ public struct OAuthMetadata: Sendable, Decodable {
     /// Makes the metadata of a server by hand, for a test or an address that is known.
     public init(
         issuer: String = "", authorizationEndpoint: String = "", tokenEndpoint: String = "", registrationEndpoint: String = "",
-        scopesSupported: [Scope] = [], authorizationResponseIssParameterSupported: Bool = false, clientIDMetadataDocumentSupported: Bool = false
+        scopesSupported: [Scope] = [], authorizationResponseIssParameterSupported: Bool = false, clientIDMetadataDocumentSupported: Bool = false,
+        revocationEndpoint: String = ""
     ) {
         self.issuer = issuer
         self.authorizationEndpoint = authorizationEndpoint
         self.tokenEndpoint = tokenEndpoint
         self.registrationEndpoint = registrationEndpoint
+        self.revocationEndpoint = revocationEndpoint
         self.scopesSupported = scopesSupported
         self.responseTypesSupported = []
         self.grantTypesSupported = []
@@ -506,8 +518,8 @@ public struct TokenSet: Sendable, CustomStringConvertible, CustomDebugStringConv
     public var customMirror: Mirror { Mirror(self, children: ["description": description], displayStyle: .struct) }
 }
 
-/// The sign-in of an app that acts for other people: it builds the authorization request, reads the redirect, trades the code for tokens
-/// and renews them. It needs no token and no ``TradersPostClient``: pass the access token it returns as the `token:` of the client.
+/// The sign-in of an app that acts for other people: it builds the authorization request, reads the redirect, trades the code for tokens,
+/// renews them and revokes them. It needs no token and no ``TradersPostClient``: pass the access token it returns as the `token:` of the client.
 public struct OAuth: Sendable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     /// The sign-in page of the production API.
     public static let defaultAuthorizationURL = "https://app.traderspost.io/oauth/authorize"
@@ -532,7 +544,7 @@ public struct OAuth: Sendable, CustomStringConvertible, CustomDebugStringConvert
             throw TradersPostError.configuration("The base URL of the OAuth helpers must be an https address with no user information, query, fragment, space, control character or backslash (http only for localhost, 127.0.0.1 and [::1]).")
         }
 
-        for (name, address) in [("authorizationEndpoint", config.authorizationEndpoint), ("tokenEndpoint", config.tokenEndpoint), ("registrationEndpoint", config.registrationEndpoint)] {
+        for (name, address) in [("authorizationEndpoint", config.authorizationEndpoint), ("tokenEndpoint", config.tokenEndpoint), ("registrationEndpoint", config.registrationEndpoint), ("revocationEndpoint", config.revocationEndpoint)] {
             if let address, !Self.isSecureAddress(address) {
                 throw TradersPostError.configuration("The \(name) of the OAuth helpers must be an https address with no user information, space, control character or backslash (http only for localhost, 127.0.0.1 and [::1]).")
             }
@@ -864,6 +876,17 @@ public struct OAuth: Sendable, CustomStringConvertible, CustomDebugStringConvert
         return try await token(form, previousRefresh: refreshToken)
     }
 
+    /// Ends a token, as an app does when the person signs out. Give it the refresh token: that ends the whole grant, its access tokens and
+    /// open streams too. An access token ends alone, and the refresh token keeps working.
+    /// A token that has expired, was already revoked or is not known is no error, so after an error that left no answer it is safe to call again.
+    public func revoke(_ token: String) async throws {
+        guard !token.isEmpty else {
+            throw TradersPostError(kind: .invalidArgument, message: "A revoke needs the token.")
+        }
+
+        _ = try await respond(to: clientRequest(Self.nonEmpty(config.revocationEndpoint) ?? base + "/oauth/revoke", [("token", token)]), statusOnly: true)
+    }
+
     /// What to call an issuer that is not `base`, without quoting the answer: only the slash that is all that differs is said.
     private static func otherIssuer(_ issuer: String, than base: String) -> String {
         if issuer.isEmpty { return "no issuer" }
@@ -909,9 +932,10 @@ public struct OAuth: Sendable, CustomStringConvertible, CustomDebugStringConvert
         }
     }
 
-    private func token(_ fields: [(String, String)], previousRefresh: String) async throws -> TokenSet {
+    /// A form request that proves the client: to the token and to the revocation endpoint.
+    private func clientRequest(_ address: String, _ fields: [(String, String)]) throws -> URLRequest {
         var form = fields
-        var request = try makeRequest(Self.nonEmpty(config.tokenEndpoint) ?? base + "/oauth/token", method: "POST")
+        var request = try makeRequest(address, method: "POST")
         let secret = config.clientSecret ?? ""
 
         switch clientAuth {
@@ -929,7 +953,11 @@ public struct OAuth: Sendable, CustomStringConvertible, CustomDebugStringConvert
         request.httpBody = Data(Self.formEncode(form.sorted { $0.0 < $1.0 }).utf8)
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
 
-        let answer: TokenAnswer = try await send(request)
+        return request
+    }
+
+    private func token(_ form: [(String, String)], previousRefresh: String) async throws -> TokenSet {
+        let answer: TokenAnswer = try await send(clientRequest(Self.nonEmpty(config.tokenEndpoint) ?? base + "/oauth/token", form))
 
         guard let access = answer.accessToken, !access.isEmpty else {
             throw OAuthError(code: OAuthError.badResponse, description: "The token answer has no access_token.", status: 200)
@@ -1012,8 +1040,20 @@ public struct OAuth: Sendable, CustomStringConvertible, CustomDebugStringConvert
 
     /// Sends the request without a bearer token, follows no redirect, and reads an answer of 2xx as JSON and any other as an ``OAuthError``.
     private func send<T: Decodable>(_ request: URLRequest) async throws -> T {
+        let (body, response) = try await respond(to: request)
+
+        do {
+            return try JSONDecoder().decode(T.self, from: body)
+        } catch {
+            throw OAuthError(code: OAuthError.badResponse, description: "The answer of \(request.url?.host ?? "") is not the JSON that was expected.", status: response.statusCode)
+        }
+    }
+
+    /// The answer of 2xx; any other is an ``OAuthError``. With `statusOnly` the status is the whole answer: the body of a 2xx is not read,
+    /// so nothing in it is refused.
+    private func respond(to request: URLRequest, statusOnly: Bool = false) async throws -> (Data, HTTPURLResponse) {
         let host = request.url?.host ?? ""
-        let (body, response) = try await transport.send(request, timeout: config.timeout, limit: Self.bodyLimit)
+        let (body, response) = try await transport.send(request, timeout: config.timeout, limit: Self.bodyLimit, statusOnly: statusOnly)
 
         if response.statusCode >= 300 || response.statusCode < 200 {
             let retryAfter = response.value(forHTTPHeaderField: "Retry-After").flatMap(TradersPostError.seconds)
@@ -1032,11 +1072,7 @@ public struct OAuth: Sendable, CustomStringConvertible, CustomDebugStringConvert
             throw OAuthError(code: OAuthError.badResponse, description: "\(host) answered \(response.statusCode) with no OAuth error.", status: response.statusCode, retryAfter: retryAfter, challenge: challenge)
         }
 
-        do {
-            return try JSONDecoder().decode(T.self, from: body)
-        } catch {
-            throw OAuthError(code: OAuthError.badResponse, description: "The answer of \(host) is not the JSON that was expected.", status: response.statusCode)
-        }
+        return (body, response)
     }
 }
 
@@ -1080,13 +1116,15 @@ private final class RequestGuard: NSObject, URLSessionDataDelegate, @unchecked S
     private var overflowed = false
     private var late = false
     private var shared = false
+    private var statusOnly = false
     private var continuation: CheckedContinuation<(Data, HTTPURLResponse), any Error>?
 
     /// What stops a task, for one that is not yet started. A task of the caller's session (`shared`) tells this delegate of its data too.
-    func bound(limit: Int, deadline: UInt64, shared: Bool = false) {
+    func bound(limit: Int, deadline: UInt64, shared: Bool = false, statusOnly: Bool) {
         self.limit = limit
         self.deadline = deadline
         self.shared = shared
+        self.statusOnly = statusOnly
     }
 
     /// The deadline passed with no data to notice it by.
@@ -1108,19 +1146,22 @@ private final class RequestGuard: NSObject, URLSessionDataDelegate, @unchecked S
         return late ? TradersPostError(kind: .timeout, message: "The OAuth request to \(host) did not finish in time.") : nil
     }
 
-    /// What a task that did not end well had received all the same: whole tokens, or the whole of a refusal.
+    /// Whether the status that arrived is all the caller asked for. The lock is held.
+    private var isEnough: Bool { statusOnly && OAuthTransport.isSuccess(answer) }
+
+    /// What a task that did not end well had received all the same: whole tokens, the whole of a refusal, or the status that was asked for.
     var whole: (Data, HTTPURLResponse)? {
         lock.lock()
         defer { lock.unlock() }
 
-        guard !overflowed, let answer, OAuthTransport.isWhole(collected, of: answer) || OAuthTransport.isRefusal(collected, of: answer) else { return nil }
+        guard !overflowed, let answer, isEnough || OAuthTransport.isWhole(collected, of: answer) || OAuthTransport.isRefusal(collected, of: answer) else { return nil }
 
         return (collected, answer)
     }
 
     /// Runs the request on `session`, whose delegate this is.
-    func run(_ session: URLSession, _ request: URLRequest, limit: Int, deadline: UInt64) async throws -> (Data, HTTPURLResponse) {
-        bound(limit: limit, deadline: deadline)
+    func run(_ session: URLSession, _ request: URLRequest, limit: Int, deadline: UInt64, statusOnly: Bool) async throws -> (Data, HTTPURLResponse) {
+        bound(limit: limit, deadline: deadline, statusOnly: statusOnly)
         let task = session.dataTask(with: request)
 
         return try await withTaskCancellationHandler {
@@ -1139,6 +1180,16 @@ private final class RequestGuard: NSObject, URLSessionDataDelegate, @unchecked S
         lock.lock()
         answer = response as? HTTPURLResponse
 
+        if isEnough, let answer {
+            let waiting = continuation
+            continuation = nil
+            lock.unlock()
+            waiting?.resume(returning: (Data(), answer))
+            completionHandler(.cancel)
+
+            return
+        }
+
         if response.expectedContentLength > Int64(limit) {
             overflowed = true
             lock.unlock()
@@ -1153,6 +1204,15 @@ private final class RequestGuard: NSObject, URLSessionDataDelegate, @unchecked S
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         lock.lock()
+
+        // Foundation may still tell of data after the task was cancelled at the head: it is not read.
+        if isEnough {
+            lock.unlock()
+            dataTask.cancel()
+
+            return
+        }
+
         collected.append(data)
         let stop: Bool
 
@@ -1247,9 +1307,11 @@ private final class OAuthTransport: Sendable {
     /// Whether the whole of a JSON object has arrived with a 2xx status: the connection may break after it, and the tokens in it are
     /// valid. An object that was cut anywhere does not parse.
     static func isWhole(_ data: Data, of response: HTTPURLResponse?) -> Bool {
-        guard let response, (200..<300).contains(response.statusCode) else { return false }
+        isSuccess(response) && foreignJSON(data) is [String: Any]
+    }
 
-        return foreignJSON(data) is [String: Any]
+    static func isSuccess(_ response: HTTPURLResponse?) -> Bool {
+        response.map { (200..<300).contains($0.statusCode) } ?? false
     }
 
     /// Whether the whole of a JSON object has arrived with a 401 or a 407.
@@ -1292,8 +1354,9 @@ private final class OAuthTransport: Sendable {
     }
 
     /// Reads the answer as it arrives and stops at `limit` bytes with a bad response, or at `timeout` seconds in all with a timeout
-    /// error: a server that drips its body cannot keep the call for longer than that.
-    func send(_ request: URLRequest, timeout: TimeInterval, limit: Int) async throws -> (Data, HTTPURLResponse) {
+    /// error: a server that drips its body cannot keep the call for longer than that. With `statusOnly` an answer of 2xx ends at its head,
+    /// with no body.
+    func send(_ request: URLRequest, timeout: TimeInterval, limit: Int, statusOnly: Bool) async throws -> (Data, HTTPURLResponse) {
         let host = request.url?.host ?? ""
         let refusal = RequestGuard(trustedCertificates)
         // A monotonic clock, so a change of the wall clock cannot extend or cut it.
@@ -1323,10 +1386,10 @@ private final class OAuthTransport: Sendable {
             // the session, which stops at the limit and the deadline. On a session of the caller the same delegate is that of the one
             // task: Foundation there tells it of the data, so the same limit and deadline stop it.
             if session == nil {
-                return try await refusal.run(used, request, limit: limit, deadline: deadline)
+                return try await refusal.run(used, request, limit: limit, deadline: deadline, statusOnly: statusOnly)
             }
 
-            refusal.bound(limit: limit, deadline: deadline, shared: true)
+            refusal.bound(limit: limit, deadline: deadline, shared: true, statusOnly: statusOnly)
             let whole: Data
             let response: URLResponse
 
@@ -1344,6 +1407,8 @@ private final class OAuthTransport: Sendable {
                 throw TradersPostError(kind: .connection, message: "The OAuth request to \(host) failed: the answer is not HTTP.")
             }
 
+            if statusOnly, Self.isSuccess(http) { return (Data(), http) }
+
             if whole.count > limit {
                 throw OAuthError(code: OAuthError.badResponse, description: "The answer of \(host) is larger than \(limit) bytes.", status: http.statusCode)
             }
@@ -1355,6 +1420,12 @@ private final class OAuthTransport: Sendable {
 
             guard let http = response as? HTTPURLResponse else {
                 throw TradersPostError(kind: .connection, message: "The OAuth request to \(host) failed: the answer is not HTTP.")
+            }
+
+            if statusOnly, Self.isSuccess(http) {
+                stream.task.cancel()
+
+                return (Data(), http)
             }
 
             if response.expectedContentLength > Int64(limit) {

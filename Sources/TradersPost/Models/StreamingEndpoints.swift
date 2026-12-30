@@ -7,22 +7,26 @@
 
 import Foundation
 
-/** The endpoints a streaming session opens, one for each the credential's scopes allow: `market` for the `stream:market` scope and `trading` for `stream:trading`. An endpoint the credential may not use is left out of the object. */
+/** The endpoints a streaming session opens, one for each the credential's scopes allow: `market` for the `stream:market` scope, `trading` for `stream:trading` and `events` for `stream:events`. An endpoint the credential may not use is left out of the object. */
 public struct StreamingEndpoints: Sendable, ModelBuilder, Codable, Hashable {
 
     /** Quotes, for broker accounts and market data sources: `wss://<host>/stream/market`. Present with the `stream:market` scope. */
     public var market: StreamingEndpoint?
     /** Orders and positions of broker accounts: `wss://<host>/stream/trading`. Present with the `stream:trading` scope. */
     public var trading: StreamingEndpoint?
+    /** The account's app events (such as signals and trades): `wss://<host>/stream/events`. Present with the `stream:events` scope. */
+    public var events: StreamingEndpoint?
 
-    public init(market: StreamingEndpoint? = nil, trading: StreamingEndpoint? = nil) {
+    public init(market: StreamingEndpoint? = nil, trading: StreamingEndpoint? = nil, events: StreamingEndpoint? = nil) {
         self.market = market
         self.trading = trading
+        self.events = events
     }
 
     public enum CodingKeys: String, CodingKey, CaseIterable {
         case market
         case trading
+        case events
     }
 
     // Encodable protocol methods
@@ -31,6 +35,7 @@ public struct StreamingEndpoints: Sendable, ModelBuilder, Codable, Hashable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encodeIfPresent(market, forKey: .market)
         try container.encodeIfPresent(trading, forKey: .trading)
+        try container.encodeIfPresent(events, forKey: .events)
     }
 }
 

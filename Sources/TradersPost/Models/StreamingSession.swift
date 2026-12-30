@@ -10,7 +10,7 @@ import Foundation
 /** Everything a client needs to open its streaming connections: one endpoint for market data and one for trading, each with its own address and ticket, for the endpoints its scopes allow. Open one socket on each endpoint you use: both speak the same protocol (`subprotocol`) and take the same commands. The API credential itself never goes to the stream. */
 public struct StreamingSession: Sendable, ModelBuilder, Codable, Hashable {
 
-    /** The subprotocol to ask for, which also names the protocol version. The same on both endpoints. */
+    /** The subprotocol to ask for, which also names the protocol version. The same on every endpoint. */
     public var subprotocol: String
     /** Where to connect and with which ticket, for each endpoint the credential's scopes allow. */
     public var endpoints: StreamingEndpoints

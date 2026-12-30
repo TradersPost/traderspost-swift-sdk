@@ -257,7 +257,7 @@ final class OAuthTests: XCTestCase {
 
     func testTheScopesAndTheDefaultsAreTheOnesOfTheAPI() throws {
         let vectors = try Vectors.load()
-        let all: [Scope] = [.readAccount, .readTrading, .writeConfig, .writeTradingPaper, .writeTradingLive, .streamMarket, .streamTrading]
+        let all: [Scope] = [.readAccount, .readTrading, .writeConfig, .writeTradingPaper, .writeTradingLive, .streamMarket, .streamTrading, .streamEvents]
         XCTAssertEqual(all.map(\.rawValue), vectors.scopes)
         XCTAssertEqual(Scope.defaults.map(\.rawValue), vectors.defaultScopes)
     }
@@ -453,10 +453,11 @@ final class OAuthTests: XCTestCase {
     func testTheArgumentsOfAnExchangeAndARefreshAreCheckedBeforeAnythingIsSent() async throws {
         let oauth = try OAuth(OAuthConfig(baseURL: "http://127.0.0.1:1", clientID: "app-1"))
         let verifier = try Vectors.load().pkce.verifier
-        let calls: [String: () async throws -> TokenSet] = [
+        let calls: [String: () async throws -> Any] = [
             "no code": { try await oauth.exchange(code: "", redirectURI: "https://a/cb", codeVerifier: verifier) },
             "short verifier": { try await oauth.exchange(code: "c", redirectURI: "https://a/cb", codeVerifier: "short") },
             "no refresh": { try await oauth.refresh(refreshToken: "") },
+            "no token to revoke": { try await oauth.revoke("") },
         ]
 
         for (name, call) in calls {
@@ -494,6 +495,7 @@ final class OAuthTests: XCTestCase {
             "http token endpoint": OAuthConfig(clientID: "a", tokenEndpoint: "http://api.example/oauth/token"),
             "http authorization endpoint": OAuthConfig(clientID: "a", authorizationEndpoint: "http://app.example/oauth/authorize"),
             "http registration endpoint": OAuthConfig(clientID: "a", registrationEndpoint: "http://api.example/oauth/register"),
+            "http revocation endpoint": OAuthConfig(clientID: "a", revocationEndpoint: "http://api.example/oauth/revoke"),
             "http endpoint from the metadata": OAuthConfig(clientID: "a").withMetadata(OAuthMetadata(tokenEndpoint: "http://api.example/oauth/token")),
             "basic without a secret": OAuthConfig(clientID: "a", clientAuth: .clientSecretBasic),
             "post without a secret": OAuthConfig(clientID: "a", clientAuth: .clientSecretPost),
@@ -1000,13 +1002,42 @@ final class OAuthTests: XCTestCase {
     }
 
     func testABlankEndpointOfTheMetadataKeepsTheOneThatWasConfigured() {
-        let config = OAuthConfig(clientID: "a", authorizationEndpoint: "https://sso.example/authorize", tokenEndpoint: "https://sso.example/token", registrationEndpoint: "https://sso.example/register")
+        let config = OAuthConfig(clientID: "a", authorizationEndpoint: "https://sso.example/authorize", tokenEndpoint: "https://sso.example/token", registrationEndpoint: "https://sso.example/register", revocationEndpoint: "https://sso.example/revoke")
         let merged = config.withMetadata(OAuthMetadata(tokenEndpoint: "https://other.example/token"))
         XCTAssertEqual(merged.authorizationEndpoint, "https://sso.example/authorize")
         XCTAssertEqual(merged.tokenEndpoint, "https://other.example/token")
         XCTAssertEqual(merged.registrationEndpoint, "https://sso.example/register")
+        XCTAssertEqual(merged.revocationEndpoint, "https://sso.example/revoke")
         XCTAssertEqual(config.withMetadata(OAuthMetadata()).tokenEndpoint, "https://sso.example/token")
         XCTAssertNil(OAuthConfig(clientID: "a").withMetadata(OAuthMetadata()).tokenEndpoint)
+    }
+
+    func testARevokeIgnoresTheBodyOfA2xxAndGoesToTheAnnouncedEndpoint() async throws {
+        let stub = try OAuthStub()
+        defer { stub.stop() }
+
+        for session in [nil, URLSession(configuration: .ephemeral)] {
+            let config = OAuthConfig(clientID: "app-1", session: session)
+            stub.answers(status: 200, body: "")
+            try await helpers(stub, config).revoke("r1")
+            XCTAssertEqual(stub.last?.path, "/oauth/revoke")
+            XCTAssertEqual(stub.last?.body, "client_id=app-1&token=r1")
+
+            stub.answers(status: 200, body: #"{"issuer":"\#(stub.url)","revocation_endpoint":"\#(stub.url)/elsewhere"}"#)
+            let metadata = try await helpers(stub, config).discover()
+
+            // Larger than any answer the helpers read, and not JSON.
+            stub.answers(status: 200, body: String(repeating: "x", count: 2 << 20))
+            try await helpers(stub, config.withMetadata(metadata)).revoke("r1")
+            XCTAssertEqual(stub.last?.path, "/elsewhere")
+        }
+
+        stub.answers(status: 307, body: "", headers: ["Location": "/oauth/revoke"])
+        let sent = stub.count
+        let refusal = await oauthError { try await helpers(stub, OAuthConfig(clientID: "app-1")).revoke("r1") }
+        XCTAssertEqual(refusal?.code, OAuthError.badResponse)
+        XCTAssertEqual(refusal?.status, 307)
+        XCTAssertEqual(stub.count, sent + 1, "the redirect was followed")
     }
 
     // MARK: Time
@@ -1181,6 +1212,34 @@ final class OAuthContractTests: XCTestCase {
         }
     }
 
+    func testRevokingARefreshTokenEndsItsGrant() async throws {
+        let oauth = try helpers(OAuthConfig(clientID: "contract-public"))
+        let token = try await oauth.refresh(refreshToken: "contract-rot-swift-revoke.0").refreshToken
+        XCTAssertEqual(token, "contract-rot-swift-revoke.1")
+
+        // The second call is the one an app makes that got no answer to the first.
+        try await oauth.revoke(token)
+        try await oauth.revoke(token)
+
+        let renewal = await oauthError { try await oauth.refresh(refreshToken: token) }
+        XCTAssertEqual(renewal?.code, "invalid_grant")
+
+        let other = await oauthError { try await oauth.revoke("contract-other-client") }
+        XCTAssertEqual(other?.code, "invalid_grant")
+        XCTAssertEqual(other?.status, 400)
+    }
+
+    func testAConfidentialAppRevokesWithItsSecret() async throws {
+        for method in [ClientAuthMethod.clientSecretPost, .clientSecretBasic] {
+            try await helpers(OAuthConfig(clientID: "contract-confidential", clientSecret: "contract-secret", clientAuth: method)).revoke("contract-refresh")
+
+            let wrong = try helpers(OAuthConfig(clientID: "contract-confidential", clientSecret: "wrong", clientAuth: method))
+            let refusal = await oauthError { try await wrong.revoke("contract-refresh") }
+            XCTAssertEqual(refusal?.code, "invalid_client", "\(method)")
+            XCTAssertEqual(refusal?.status, 401, "\(method)")
+        }
+    }
+
     func testRegisteringAnAppAndReadingTheProtectedResource() async throws {
         let oauth = try helpers(OAuthConfig())
         let publicApp = try await oauth.register(name: "My app", redirectURIs: ["https://app.example/cb"])
@@ -1274,6 +1333,7 @@ final class OAuthTableTests: XCTestCase {
                 ("authorization endpoint", OAuthConfig(clientID: "app-1", authorizationEndpoint: url)),
                 ("token endpoint", OAuthConfig(clientID: "app-1", tokenEndpoint: url)),
                 ("registration endpoint", OAuthConfig(clientID: "app-1", registrationEndpoint: url)),
+                ("revocation endpoint", OAuthConfig(clientID: "app-1", revocationEndpoint: url)),
             ]
 
             for (place, config) in configs {
@@ -1450,7 +1510,7 @@ final class OAuthTableTests: XCTestCase {
         "operations.resourceMetadataUrl": "resourceMetadataURL", "operations.newCodeVerifier": "newCodeVerifier",
         "operations.codeChallenge": "codeChallenge", "operations.newAuthorizationRequest": "newAuthorizationRequest",
         "operations.parseCallback": "parseCallback", "operations.exchange": "exchange", "operations.refresh": "refresh",
-        "operations.register": "register", "operations.clientMetadataDocumentJson": "json", "operations.defaultScopes": "defaults",
+        "operations.revoke": "revoke", "operations.register": "register", "operations.clientMetadataDocumentJson": "json", "operations.defaultScopes": "defaults",
         "operations.tokenSet.expired": "isExpired",
         "types.oauth": "OAuth", "types.config": "OAuthConfig", "types.error": "OAuthError", "types.oauthMetadata": "OAuthMetadata",
         "types.protectedResourceMetadata": "ProtectedResourceMetadata", "types.registeredClient": "RegisteredClient",
@@ -1470,7 +1530,7 @@ final class OAuthTableTests: XCTestCase {
         "registeredClientFields.tokenEndpointAuthMethod": "tokenEndpointAuthMethod",
         "scopes.read:account": "readAccount", "scopes.read:trading": "readTrading", "scopes.write:config": "writeConfig",
         "scopes.write:trading:paper": "writeTradingPaper", "scopes.write:trading:live": "writeTradingLive",
-        "scopes.stream:market": "streamMarket", "scopes.stream:trading": "streamTrading", "scopes.defaults": "defaults",
+        "scopes.stream:market": "streamMarket", "scopes.stream:trading": "streamTrading", "scopes.stream:events": "streamEvents", "scopes.defaults": "defaults",
     ]
 
     func testTheManifestNamesAreTheOnesThisSDKSpells() throws {
@@ -1498,7 +1558,7 @@ final class OAuthTableTests: XCTestCase {
         XCTAssertEqual(codes.count, 4)
 
         // The scope members carry the wire strings, and the defaults are the manifest's list.
-        let scopes = [Scope.readAccount, .readTrading, .writeConfig, .writeTradingPaper, .writeTradingLive, .streamMarket, .streamTrading]
+        let scopes = [Scope.readAccount, .readTrading, .writeConfig, .writeTradingPaper, .writeTradingLive, .streamMarket, .streamTrading, .streamEvents]
         XCTAssertEqual(scopes.map(\.rawValue), try vectorRoot()["scopes"] as? [String])
         XCTAssertEqual(Scope.defaults.map(\.rawValue), try vectorRoot()["defaultScopes"] as? [String])
         XCTAssertEqual(OAuthError(code: "x").code, "x")
@@ -1518,6 +1578,7 @@ final class OAuthTableTests: XCTestCase {
         _ = OAuth.parseCallback(_:state:issuer:) as (String, String, String) throws -> String
         _ = OAuth.exchange(code:redirectURI:codeVerifier:resource:) as (OAuth) -> (String, String, String, String?) async throws -> TokenSet
         _ = OAuth.refresh(refreshToken:scopes:resource:) as (OAuth) -> (String, [Scope], String?) async throws -> TokenSet
+        _ = OAuth.revoke as (OAuth) -> (String) async throws -> Void
         _ = OAuth.register(name:redirectURIs:clientAuth:) as (OAuth) -> (String, [String], ClientAuthMethod) async throws -> RegisteredClient
         _ = ClientMetadataDocument.json as (ClientMetadataDocument) -> () throws -> Data
         _ = Scope.defaults as [Scope]

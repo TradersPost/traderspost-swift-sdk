@@ -7,6 +7,7 @@ import FoundationNetworking
 /// The client as a protocol, so that code which takes a client can be given a test double. `TradersPostClient` is the implementation.
 public protocol TradersPostClientProtocol: Sendable {
     var account: any AccountResourceProtocol { get }
+    var bars: any BarsResourceProtocol { get }
     var brokers: any BrokersResourceProtocol { get }
     var connectionAccounts: any ConnectionAccountsResourceProtocol { get }
     var connections: any ConnectionsResourceProtocol { get }
@@ -31,6 +32,30 @@ public protocol AccountResourceProtocol: Sendable {
 extension AccountResourceProtocol {
     public func get(options: RequestOptions? = nil) async throws -> AccountDetails {
         try await get(options: options ?? RequestOptions())
+    }
+}
+
+/// The `Bars` operations of the API (`client.bars`).
+public protocol BarsResourceProtocol: Sendable {
+    /// Get bars
+    func list(id: String, symbol: String, timeframe: BarTimeframe, assetClass: TickerAssetClass?, session: BarSessionChoice?, start: String?, end: String?, limit: Int?, mode: TradingMode?, options: RequestOptions) async throws -> BarList
+
+    /// Get bars of a market data source
+    func listMarketData(source: BarsListMarketDataSource, symbol: String, timeframe: BarTimeframe, assetClass: TickerAssetClass?, session: BarSessionChoice?, start: String?, end: String?, limit: Int?, options: RequestOptions) async throws -> BarList
+}
+
+extension BarsResourceProtocol {
+    public func list(id: String, symbol: String, timeframe: BarTimeframe, assetClass: TickerAssetClass? = nil, session: BarSessionChoice? = nil, start: String? = nil, end: String? = nil, limit: Int? = nil, mode: TradingMode? = nil, options: RequestOptions? = nil) async throws -> BarList {
+        try await list(id: id, symbol: symbol, timeframe: timeframe, assetClass: assetClass, session: session, start: start, end: end, limit: limit, mode: mode, options: options ?? RequestOptions())
+    }
+
+    /// Get bars
+    public func list(id: UUID, symbol: String, timeframe: BarTimeframe, assetClass: TickerAssetClass? = nil, session: BarSessionChoice? = nil, start: String? = nil, end: String? = nil, limit: Int? = nil, mode: TradingMode? = nil, options: RequestOptions? = nil) async throws -> BarList {
+        return try await list(id: id.uuidString, symbol: symbol, timeframe: timeframe, assetClass: assetClass, session: session, start: start, end: end, limit: limit, mode: mode, options: options)
+    }
+
+    public func listMarketData(source: BarsListMarketDataSource, symbol: String, timeframe: BarTimeframe, assetClass: TickerAssetClass? = nil, session: BarSessionChoice? = nil, start: String? = nil, end: String? = nil, limit: Int? = nil, options: RequestOptions? = nil) async throws -> BarList {
+        try await listMarketData(source: source, symbol: symbol, timeframe: timeframe, assetClass: assetClass, session: session, start: start, end: end, limit: limit, options: options ?? RequestOptions())
     }
 }
 
@@ -1607,12 +1632,19 @@ extension TradesResourceProtocol {
     }
 }
 
+/// A value of a filter of `bars.listMarketData`.
+public enum BarsListMarketDataSource: String, Sendable, CaseIterable {
+    case `massive` = "massive"
+    case `traderspost` = "traderspost"
+}
+
 /// The TradersPost API: `try TradersPostClient(token:)`, then one property per group of operations (`client.strategies.list()`).
 ///
 /// A client is cheap to keep and safe to share between tasks: make one and use it everywhere. It sends the token as a bearer
 /// token, adds an `Idempotency-Key` to every write, and never retries: a failed call throws a `TradersPostError` that says what the API answered, and `retryable` is only advice.
 public final class TradersPostClient: TradersPostClientProtocol {
     private let accountResource: AccountResource
+    private let barsResource: BarsResource
     private let brokersResource: BrokersResource
     private let connectionAccountsResource: ConnectionAccountsResource
     private let connectionsResource: ConnectionsResource
@@ -1628,6 +1660,7 @@ public final class TradersPostClient: TradersPostClientProtocol {
     private let tradesResource: TradesResource
 
     public var account: any AccountResourceProtocol { accountResource }
+    public var bars: any BarsResourceProtocol { barsResource }
     public var brokers: any BrokersResourceProtocol { brokersResource }
     public var connectionAccounts: any ConnectionAccountsResourceProtocol { connectionAccountsResource }
     public var connections: any ConnectionsResourceProtocol { connectionsResource }
@@ -1681,6 +1714,7 @@ public final class TradersPostClient: TradersPostClientProtocol {
         self.trustedCertificates = trustedCertificates
         self.streamGateway = try StreamGateway.resolve(gatewayURL)
         self.accountResource = AccountResource(transport: transport)
+        self.barsResource = BarsResource(transport: transport)
         self.brokersResource = BrokersResource(transport: transport)
         self.connectionAccountsResource = ConnectionAccountsResource(transport: transport)
         self.connectionsResource = ConnectionsResource(transport: transport)
@@ -1702,6 +1736,21 @@ public final class TradersPostClient: TradersPostClientProtocol {
         /// Get the account
         public func get(options: RequestOptions) async throws -> AccountDetails {
             try await transport.send(options: options) { try await AccountAPI.getAccount(apiConfiguration: transport.configuration) }
+        }
+    }
+
+    public struct BarsResource: BarsResourceProtocol {
+        let transport: Transport
+
+        /// Get bars
+        public func list(id: String, symbol: String, timeframe: BarTimeframe, assetClass: TickerAssetClass? = nil, session: BarSessionChoice? = nil, start: String? = nil, end: String? = nil, limit: Int? = nil, mode: TradingMode? = nil, options: RequestOptions) async throws -> BarList {
+            try Transport.pathID(id, "id")
+            return try await transport.send(options: options) { try await BarsAPI.listConnectionAccountBars(id: id, symbol: symbol, timeframe: timeframe, assetClass: assetClass, session: session, start: start, end: end, limit: limit, mode: mode, apiConfiguration: transport.configuration) }
+        }
+
+        /// Get bars of a market data source
+        public func listMarketData(source: BarsListMarketDataSource, symbol: String, timeframe: BarTimeframe, assetClass: TickerAssetClass? = nil, session: BarSessionChoice? = nil, start: String? = nil, end: String? = nil, limit: Int? = nil, options: RequestOptions) async throws -> BarList {
+            try await transport.send(options: options) { try await BarsAPI.listMarketDataBars(source: BarsAPI.Source_listMarketDataBars(rawValue: source.rawValue)!, symbol: symbol, timeframe: timeframe, assetClass: assetClass, session: session, start: start, end: end, limit: limit, apiConfiguration: transport.configuration) }
         }
     }
 

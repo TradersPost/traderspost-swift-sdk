@@ -52,7 +52,7 @@ jobs:
         timeout-minutes: 20
         run: |
           node contract/check-readme.js README.md Examples/Quickstart/main.swift swift
-          swift build --target QuickstartExample --target DryRunOrderExample --target AnotherEnvironmentExample --target StreamOrdersExample --target StreamQuotesExample --target OAuthSignInExample -Xswiftc -warnings-as-errors
+          swift build --target QuickstartExample --target DryRunOrderExample --target AnotherEnvironmentExample --target StreamOrdersExample --target StreamQuotesExample --target StreamAppEventsExample --target OAuthSignInExample -Xswiftc -warnings-as-errors
       - name: Start the contract mock of the API
         timeout-minutes: 5
         shell: bash
@@ -86,7 +86,7 @@ jobs:
         timeout-minutes: 20
         run: |
           node contract/check-readme.js README.md Examples/Quickstart/main.swift swift
-          swift build --target QuickstartExample --target DryRunOrderExample --target AnotherEnvironmentExample --target StreamOrdersExample --target StreamQuotesExample --target OAuthSignInExample
+          swift build --target QuickstartExample --target DryRunOrderExample --target AnotherEnvironmentExample --target StreamOrdersExample --target StreamQuotesExample --target StreamAppEventsExample --target OAuthSignInExample
       - name: Start the contract mock of the API
         timeout-minutes: 5
         shell: bash

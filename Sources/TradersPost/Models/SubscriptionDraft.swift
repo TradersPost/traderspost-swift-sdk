@@ -22,14 +22,17 @@ public struct SubscriptionDraft: Sendable, ModelBuilder, Codable, Hashable {
     public var fields: [String: JSONValue]
     /** The exit order fields of the strategy that the subscription would be left without, because its broker cannot take them. */
     public var droppedExitLegs: [String]
+    /** What to know about the subscription, such as that its trades would wait for approval because `auto_submit` is false. */
+    public var warnings: [String]
 
-    public init(strategyId: String, connectionAccountId: String, mode: TradingMode, enabled: Bool, fields: [String: JSONValue], droppedExitLegs: [String]) {
+    public init(strategyId: String, connectionAccountId: String, mode: TradingMode, enabled: Bool, fields: [String: JSONValue], droppedExitLegs: [String], warnings: [String]) {
         self.strategyId = strategyId
         self.connectionAccountId = connectionAccountId
         self.mode = mode
         self.enabled = enabled
         self.fields = fields
         self.droppedExitLegs = droppedExitLegs
+        self.warnings = warnings
     }
 
     public enum CodingKeys: String, CodingKey, CaseIterable {
@@ -39,6 +42,7 @@ public struct SubscriptionDraft: Sendable, ModelBuilder, Codable, Hashable {
         case enabled
         case fields
         case droppedExitLegs = "dropped_exit_legs"
+        case warnings
     }
 
     // Encodable protocol methods
@@ -51,6 +55,7 @@ public struct SubscriptionDraft: Sendable, ModelBuilder, Codable, Hashable {
         try container.encode(enabled, forKey: .enabled)
         try container.encode(fields, forKey: .fields)
         try container.encode(droppedExitLegs, forKey: .droppedExitLegs)
+        try container.encode(warnings, forKey: .warnings)
     }
 }
 

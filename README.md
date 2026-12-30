@@ -8,14 +8,14 @@ read and change your account, strategies, subscriptions, orders and positions fr
 | Package | Swift Package Manager (product and module `TradersPost`) |
 | Requires | Swift 6.0 or newer (tools 6.0); macOS 12, iOS 15, tvOS 15, watchOS 8 or newer, or Linux. Built and tested with Swift 6.0 and 6.1 on Linux, and on macOS. |
 | API | `https://api.traderspost.io`, version 1 (`/v1`) |
-| Status | **Preview.** Version 0.5.0 is published to the Swift Package Index. |
+| Status | **Preview.** Version 0.6.0 is published to the Swift Package Index. |
 
 ## Install
 
 Add the repository as a Swift Package Manager dependency:
 
 ```swift
-.package(url: "https://github.com/TradersPost/traderspost-swift-sdk", from: "0.5.0")
+.package(url: "https://github.com/TradersPost/traderspost-swift-sdk", from: "0.6.0")
 ```
 
 Then add the one library product to your target: `.product(name: "TradersPost", package: "traderspost-swift-sdk")`, and `import TradersPost`. It is the only product: Linux streaming needs nothing more.
@@ -66,7 +66,7 @@ token for [Authentication](#authentication): the account of the person who appro
    `http` is accepted only for `localhost`, `127.0.0.1` and `[::1]`.
 2. **Build the authorization request** with `try oauth.newAuthorizationRequest(redirectURI:scopes:)`: the address to send the person to, the redirect address you
    registered, and the scopes you ask for (`Scope` and `Scope.defaults`; leave them out and the request names none, which the API reads as the
-   two read scopes only; the helpers' default set, which you pass yourself, is read, configuration, paper trading and the two streams,
+   two read scopes only; the helpers' default set, which you pass yourself, is read, configuration, paper trading and the market and trading streams,
    never live trading). It returns `url`, `state` and `codeVerifier`. Keep the state and the
    code verifier on your server, in the person's session, **never in the address or the browser**.
 3. **Send the person to the address.** They sign in to TradersPost and approve or refuse.
@@ -90,6 +90,9 @@ token for [Authentication](#authentication): the account of the person who appro
    if those have expired. It stores them **without** the refresh token before it sends it, so none is there to be sent twice, and stores
    the new tokens before it lets the lock go. If the renewal fails, it puts the old token back and never sends it again itself: another
    program, or a restart, may try it once. A program that finds no refresh token signs the person in again.
+8. **Sign the person out** with `try await oauth.revoke(token)` and the refresh token: it ends the whole grant, its access tokens and open streams
+   too. Then forget the stored tokens. Given an access token it ends only that one. A token that has expired or was already revoked is no
+   error, so a call that ended without an answer is safe to send again. It cancels no order and closes no position.
 
 The tokens come back as `TokenSet`. The SDK does not store them, does not renew them by itself and does not listen for the
 redirect: your app does, in the way its kind of app does it (a web page, a command line tool on a loopback address, a private-use
@@ -620,21 +623,23 @@ let order = CreateOrderInput(symbol: "AAPL", side: .buy, orderType: .limit)
 
 ## Streaming
 
-Streaming gives you real-time **quotes, orders and positions** over WebSockets, as typed messages. It speaks the protocol of the
+Streaming gives you real-time **quotes, candlestick bars, orders, positions and app events** (such as signals and trades) over WebSockets, as typed
+messages. It speaks the protocol of the
 [streaming guide](https://docs.traderspost.io/docs/developer-resources/public-api-streaming), and a stream only reads: it never places,
 changes or cancels an order. Decimals are strings, as everywhere in the SDK.
 
-The API has two endpoints, one for market data and one for trading, and the token needs the scope of each one you use:
+The API has three endpoints, for market data, trading and app events, and the token needs the scope of each one you use:
 
 | Endpoint | Carries | Scope |
 |---|---|---|
-| market | `quotes` | `stream:market` |
+| market | `quotes` and `bars` | `stream:market` |
 | trading | `orders` and `positions` | `stream:trading` |
+| events | app events, such as `signals` and `trades` | `stream:events` |
 
 A **session** (`POST /v1/streaming/sessions`) lists the endpoints your token may use with one single-use **ticket** for each, the
 `accounts` it can carry (with the `channels` each may receive) and the `limits` of your plan. The SDK opens a session for every connection,
-connects each socket with its ticket, subscribes, and opens only the sockets your subscriptions need: quotes use the market endpoint,
-orders and positions the trading endpoint. A plan allows a few connections for each endpoint (the `limits` of the session say how many), and
+connects each socket with its ticket, subscribes, and opens only the sockets your subscriptions need: quotes and bars use the market endpoint,
+orders and positions the trading endpoint, app events the events endpoint. A plan allows a few connections for each endpoint (the `limits` of the session say how many), and
 a newer connection beyond that closes the oldest with `4409`.
 
 `client.stream(_:subscriptions:)` opens a live WebSocket stream and gives it to you as an `AsyncSequence` of `StreamEvent`. It opens a session, connects, subscribes, keeps the connection alive, renews its ticket before it ends and reconnects after a failure, so the loop below is all there is to write:
@@ -714,6 +719,39 @@ do {
 
 [`Examples/StreamOrders/main.swift`](Examples/StreamOrders/main.swift) is this one.
 
+App events come on the events endpoint as `.message(.appEvent(...))`. Ask for the `stream:events` scope (`Scope.streamEvents`). `.appEvents()` asks for `signals` and `trades`; pass channels to name others. Missed events are not replayed, so read from the REST API after every connect, and drop a repeat by its `eventId`:
+
+```swift
+import Foundation
+import TradersPost
+
+// The token is read from the TRADERSPOST_TOKEN environment variable and needs the stream:events scope.
+let client = try TradersPostClient()
+
+// Signals and trades, on the events endpoint.
+let stream = client.stream(.events, subscriptions: [.appEvents()])
+var seen = Set<String>()
+
+for try await event in stream {
+    switch event {
+    case .message(.hello):
+        // After every connect: events missed meanwhile are not sent again, so read them from the REST API here.
+        print("connected")
+    case let .message(.appEvent(appEvent)):
+        // An event may arrive twice.
+        guard seen.insert(appEvent.eventId).inserted else { continue }
+
+        print(appEvent.type, appEvent.event, appEvent.data["id"]?.stringValue ?? "-")
+    case let .message(.error(refused)):
+        print("refused:", refused.code, refused.message)
+    default:
+        break
+    }
+}
+```
+
+[`Examples/StreamAppEvents/main.swift`](Examples/StreamAppEvents/main.swift) is this one.
+
 Use `.orders()`, `.positions()` or `.ordersAndPositions()` on `.trading` for order and position updates. A message of a type the SDK does not know, or cannot read, is `.message(.unknown(...))` with the JSON kept, never an error. Enums are open: a new value arrives as `.unrecognized("value")`.
 
 On Apple platforms the stream uses `URLSessionWebSocketTask`. Foundation on Linux has no working WebSocket, so there the stream uses `NIOStreamTransport`, built on SwiftNIO and WebSocketKit. It is the default of `client.stream`: nothing to add or import, and the package's dependencies on SwiftNIO are built on Linux only.
@@ -728,17 +766,30 @@ A subscription names what to watch:
 - `sources` are TradersPost's own market data feeds (`massive`, `traderspost`: the `hello` lists them) for `quotes`. They are not accounts,
   they need no account at all, and naming only `sources` leaves `accounts` out.
 
+- App events take only their channels: an event belongs to your TradersPost account, not to a broker connection, so there are no
+  accounts or symbols.
+
 Every subscription is sent again after each reconnect, so you subscribe once. A subscription over the limits of your plan is refused.
 
 The gateway limits how fast commands may arrive, so the SDK paces what it sends: more than 15 subscriptions take a moment to start (100
 take about 11 seconds), and so they do again after a reconnect. Those already accepted deliver meanwhile.
 
-`try await stream.add(.quotes(["TSLA"]))` (or `subscribe`) subscribes while connected, and throws once the stream has ended; `unsubscribe(_:)` and `update(_:_:)` take the handle it returned.
+`.quotes(["AAPL"], minIntervalMs: 250)` and `.bars(["AAPL"], timeframe: ._5m, session: .extended)` make a subscription for `.market`. `try await stream.add(.quotes(["TSLA"]))` (or `subscribe`) subscribes while connected, and throws once the stream has ended; `unsubscribe(_:)` and `update(_:_:)` take the handle it returned.
+
+### App events
+
+The events endpoint tells you what happens on your account: `signals` as they are received and `trades` as they are done.
+Name the `analytics` channel to hear when your saved Analytics results change. The token needs `stream:events`, which is not among the scopes an OAuth sign-in asks for by default: ask for it. An event names what happened (`type`,
+`event`) and carries the ids to read it with in `data`. New kinds of event and new `event` values are added over time, so pass through or
+ignore what you do not know.
+
+There is no `seq`, snapshot or replay. An event that happens while you are not connected is not sent later: after every connect and
+reconnect, read what you need from the REST API. Now and then an event arrives twice: drop a repeat by its `event_id`.
 
 ### TradersPost Paper accounts
 
-A TradersPost Paper account is an account like any other, and it **streams quotes only**: its `channels` are `["quotes"]`, there is no
-orders or positions stream for it, and naming it for them is refused by the gateway with `insufficient_scope`. A token whose only streamable
+A TradersPost Paper account is an account like any other, and it **streams market data only**: its `channels` are `quotes` and, where its
+market data has them, `bars`, there is no orders or positions stream for it, and naming it for them is refused by the gateway with `validation_failed`. A token whose only streamable
 account is a Paper account (with `stream:market`) therefore gets a **market-only session**: the market endpoint, no trading endpoint. Its
 quotes arrive tagged with the Paper account's id, for `accounts` `"all"` or for its id. `sources` stay available to name TradersPost's own
 feeds. For orders and positions, stream a broker account that carries them (a broker's own paper account works), or poll the REST API
@@ -748,6 +799,40 @@ A subscription to orders or positions on a session with no trading endpoint (the
 carries orders and positions) is never retried: the stream ends at once, without connecting, with an error that says the session has no
 trading endpoint. A token with only `stream:trading` and no account that streams orders or positions has no session at all: the API
 answers `422` `no_streamable_accounts`.
+
+### Live bars
+
+A chart needs the bars there are and the ones that come. Read the first with a `list` of the bars resource, stream the second, and take both
+from the same account or source: the bars of two sources differ.
+
+```swift
+var chart: [Date: Bar] = [:]
+let stream = client.stream(.market, subscriptions: [.bars(["BTC-USD"], timeframe: ._5m, accounts: .only([accountId]))])
+
+for try await event in stream {
+    switch event {
+    case .message(.subscribed):
+        // The first connection, and every reconnect: the live bars that arrive meanwhile wait in the queue of the stream.
+        let history = try await client.bars.list(id: accountId, symbol: "BTC-USD", timeframe: ._5m)
+        for bar in history.data { chart[bar.time] = bar }
+    case let .message(.bar(update)):
+        chart[update.bar.time] = update.bar // forming, then `update.closed`
+    default:
+        break
+    }
+}
+```
+
+`update` is a `StreamBar`: the `Bar` of `client.bars.list` in `bar`, beside `symbol`, `timeframe`, `session` and `closed`.
+
+- Each message carries the whole bar. Replace the one you hold with the same `time`. `closed` is false while the bar is forming.
+- A closed bar can be sent again when the broker corrects it, and a bar of a quiet minute can arrive closed after the next one began. So
+  place bars by `time`.
+- `volume` is null where the source counts none (forex), and can be while a bar is forming.
+- To leave no hole, subscribe first and hold what arrives, then read the history, then merge by `time` and let the live bar win. Do the same
+  after a reconnect, from your last closed bar: missed bars are not sent again.
+- The connection to the broker or the feed can drop while yours stays up. Then no reconnect tells you: an `account.status` (or
+  `source.status`) for the channel `bars` says `reconnecting`, and later `open`. Read the history again when it is `open` again.
 
 In Swift: `.quotes(["AAPL"])` (accounts `.all`) or `.quotes(["AAPL"], accounts: .only([paperAccountId]))` delivers quotes tagged with the Paper account's `connectionAccountId`, and `.quotes(["AAPL"], sources: ["massive"])` names one of TradersPost's own feeds (`hello.sources` lists them): a quote from a source has `quote.source.source` set and no `connectionAccountId`.
 
@@ -772,7 +857,7 @@ You read messages; the stream does the rest, for each socket on its own:
 
 Delivery is at most once and there is no replay. After every reconnect the trading stream begins with new **snapshots** of orders and
 positions: replace what you hold with a snapshot, do not merge it (a large state arrives in chunks that share a `seq`). Quotes have no
-snapshots: the next quote replaces the last. Each order and position event carries a `seq` that rises by one for each account and stream,
+snapshots: the next quote replaces the last. Bars have none either: read the ones you missed again. Each order and position event carries a `seq` that rises by one for each account and stream,
 so a `seq` that skips means you missed something: ask for new snapshots.
 
 `StreamOptions.minReconnectDelay` (1 second) is the least wait, and `stableAfter` (30 seconds) the time a connection must stay up to start the back-off over. `.reconnecting` carries the `delay`, the `cause` and, when a session or a connection could not be opened, the `error` that was thrown. `resync()` (trading stream) asks for the snapshots again after a gap in `seq`.
@@ -788,7 +873,7 @@ After `access.changed` the stream goes on with the accounts that are left, and a
 | `4403` | access removed (a revoked token, a lost scope) | stops with an error, no retry |
 | `4400` | protocol error | stops with an error, no retry |
 | `4410` | idle: nothing subscribed, or no ping answered | reconnects while you have a subscription there; otherwise ends that endpoint (a new subscribe opens it again, unless it was the last one and the stream has ended) |
-| `4409` | a newer connection of yours replaced this one | stops with an error (both endpoints, when one stream carries both), unless you ask to reconnect: two programs that share a token would otherwise replace each other for ever |
+| `4409` | a newer connection of yours replaced this one | stops with an error (every endpoint, when one stream carries several), unless you ask to reconnect: two programs that share a token would otherwise replace each other for ever |
 | any other (`1006`, `4401`, `4408`, `4429`, `4500`, `4503`, `4509`...) | the connection ended | reconnects with the back-off, new session |
 
 A session the API refuses with any 4xx but 408 and 429 (a revoked token, a missing scope, streaming not enabled, no streamable account),
@@ -807,10 +892,11 @@ A `TradersPostStreamError` ends the stream for a connection that must not be ret
 
 Quotes are conflated by design: you get the latest quote of a symbol, not every tick (ticks of one symbol within about 16 ms arrive as the
 latest, and `minIntervalMs` paces them further). Between the socket and your code there is a bounded queue of 1000 messages.
-Orders, positions and snapshots are never dropped silently. A reader that stays far behind is handled by the server, which sends only the latest quote
+Orders, positions, snapshots and closed bars are never dropped silently; an unread forming bar is only ever replaced by a newer state of the same
+bar. A reader that stays far behind is handled by the server, which sends only the latest quote
 of each symbol and, at a backlog of about 2 MiB, closes the socket with `4509`; the stream reconnects and the snapshots bring you up to date.
 
-Events wait in a queue of `StreamOptions.queueLimit` (1000). When it is full the SDK takes no more from the connection until you catch up, so no message is dropped from the queue. On Apple platforms it stops reading the socket. On Linux, frames are still read and up to 10,000 more wait; past that the connection is closed with `4509`, and the stream connects again and recovers from the snapshots.
+Events wait in a queue of `StreamOptions.queueLimit` (1000). When it is full the SDK takes no more from the connection until you catch up, so no message, quote or bar, is dropped from the queue. On Apple platforms it stops reading the socket. On Linux, frames are still read and up to 10,000 more wait; past that the connection is closed with `4509`, and the stream connects again and recovers from the snapshots (bars have none: read them again).
 
 ### Closing
 
@@ -901,9 +987,9 @@ To build a `TradersPostError` in a double, use its public `init(kind:status:code
 The SDK follows [semantic versioning](https://semver.org): a patch release never changes the API. While it is in preview (`0.x`) a
 minor version may change the API, so pin the minor version you use; every release is listed in the releases of the repository.
 
-The API it talks to is versioned in the path (`/v1`), and a new version of this SDK never changes what `/v1` does. `/v1` changes only
-in ways that keep working code working: a new member in an answer and a new value of an enumeration are not breaking changes, so the SDK
-reads them instead of failing.
+The API it talks to is served under `/v1` and is **pre-stable** while its version starts with `0`: a new version of the API can break
+a client, and a new SDK version follows it. A new member in an answer and a new value of an enumeration are never breaking changes: the
+SDK reads them instead of failing.
 
 An enum value this version does not know decodes to `.unrecognized("the_value")`, so a `switch` needs a `default`; a null where an enum is expected decodes to `.unrecognized("")`. `rawValue` gives the string back.
 

@@ -7,12 +7,12 @@ import Foundation
 ///         if case let .message(.quote(quote)) = event { print(quote.quote.symbol, quote.quote.last ?? "-") }
 ///     }
 ///
-/// It opens a session for every connection (a ticket works once; the market and the trading stream of one client share one when they start together), connects, subscribes, pings, renews the session before it ends, and
+/// It opens a session for every connection (a ticket works once; the streams of one client share one when they start together), connects, subscribes, pings, renews the session before it ends, and
 /// reconnects with a back-off when the connection ends, subscribing again each time. The loop ends when the task that reads it is
 /// cancelled, when `close()` is called, or when the stream fails for good (it then throws `TradersPostStreamError`). It is made to be
 /// read by one task.
 ///
-/// The market and the trading endpoint are independent sockets: make one stream for each you use.
+/// The market, trading and events endpoints are independent sockets: make one stream for each you use.
 public final class TradersPostStream: AsyncSequence, Sendable {
     public typealias Element = StreamEvent
 
@@ -62,7 +62,7 @@ public final class TradersPostStream: AsyncSequence, Sendable {
         await runner.unsubscribe(handle)
     }
 
-    /// Changes the symbols of a quotes subscription, or the accounts of a subscription that names its accounts, without losing its
+    /// Changes the symbols of a quotes or bars subscription, or the accounts of a subscription that names its accounts, without losing its
     /// state (a `modify`): now when live, and in what is sent after a reconnect. Throws `TradersPostStreamError.invalidCommand` for a
     /// subscription that is not on this stream or a change that does not fit it (accounts of an `.all` subscription, symbols of
     /// orders, dropping the last account).
@@ -74,7 +74,7 @@ public final class TradersPostStream: AsyncSequence, Sendable {
     /// example after a gap in `seq`. The snapshots arrive as `.message(.snapshot)` with `reason == .clientRequested`. Answers how many
     /// `resync` commands were sent: 0 when the stream is not connected (the next connection starts with snapshots anyway). The server
     /// refuses a second resync of an account within 5 seconds with an `error` message (`limit_exceeded`). Only on the trading stream:
-    /// the market stream throws `TradersPostStreamError.invalidCommand`.
+    /// the other streams throw `TradersPostStreamError.invalidCommand`.
     @discardableResult
     public func resync(account: String? = nil) async throws -> Int {
         try await runner.resync(account: account)
@@ -126,12 +126,12 @@ public final class TradersPostStream: AsyncSequence, Sendable {
 }
 
 extension TradersPostClient {
-    /// A stream of one endpoint, with sessions opened by this client: a new one for every connection, except that the market and the
-    /// trading stream of this client share the session of whichever connects first when the other follows within 10 seconds (each
+    /// A stream of one endpoint, with sessions opened by this client: a new one for every connection, except that the streams of
+    /// this client's endpoints share the session of whichever connects first when another follows within 10 seconds (each
     /// takes its own ticket, once).
     ///
     /// - Parameters:
-    ///   - endpoint: `.market` for quotes, `.trading` for orders and positions.
+    ///   - endpoint: `.market` for quotes and bars, `.trading` for orders and positions, `.events` for app events.
     ///   - subscriptions: What to receive. Sent after every `hello`.
     ///   - options: The timings and limits of the stream.
     ///   - transport: The WebSocket transport. Default: `URLSessionWebSocketTask` on Apple platforms and `NIOStreamTransport` (SwiftNIO)

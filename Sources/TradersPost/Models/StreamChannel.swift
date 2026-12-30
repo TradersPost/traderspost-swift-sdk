@@ -7,10 +7,12 @@
 
 import Foundation
 
-/** What a stream carries: `quotes` on the market endpoint, `orders` and `positions` on the trading endpoint. */
+/** What a stream carries: `quotes` and `bars` on the market endpoint, `orders` and `positions` on the trading endpoint. */
 public enum StreamChannel: Sendable, Hashable, Codable, RawRepresentable, CaseIterable {
 
     case quotes
+
+    case bars
 
     case orders
 
@@ -19,11 +21,12 @@ public enum StreamChannel: Sendable, Hashable, Codable, RawRepresentable, CaseIt
     /// A value that this version of the SDK does not know: the API added it. `rawValue` is what it sent.
     case unrecognized(String)
 
-    public static let allCases: [StreamChannel] = [.quotes, .orders, .positions]
+    public static let allCases: [StreamChannel] = [.quotes, .bars, .orders, .positions]
 
     public var rawValue: String {
         switch self {
         case .quotes: return "quotes"
+        case .bars: return "bars"
         case .orders: return "orders"
         case .positions: return "positions"
         case .unrecognized(let value): return value
@@ -33,6 +36,7 @@ public enum StreamChannel: Sendable, Hashable, Codable, RawRepresentable, CaseIt
     public init(rawValue: String) {
         switch rawValue {
         case "quotes": self = .quotes
+        case "bars": self = .bars
         case "orders": self = .orders
         case "positions": self = .positions
         default: self = .unrecognized(rawValue)

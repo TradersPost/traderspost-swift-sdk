@@ -1,6 +1,6 @@
 import Foundation
 
-/// Which accounts a subscription to `orders`, `positions` or an account's `quotes` covers.
+/// Which accounts a subscription to `orders`, `positions` or an account's `quotes` or `bars` covers.
 public enum StreamAccounts: Sendable, Hashable {
     /// Every account the credential may stream, accounts connected later included (the default).
     case all
@@ -19,10 +19,20 @@ public enum StreamAccounts: Sendable, Hashable {
     }
 }
 
+extension StreamChannel {
+    /// Signals as they are received, on the events endpoint.
+    public static var signals: StreamChannel { StreamChannel(rawValue: "signals") }
+
+    /// Trades as they are done, on the events endpoint.
+    public static var trades: StreamChannel { StreamChannel(rawValue: "trades") }
+}
+
 /// What to receive on one endpoint. A stream sends it after every `hello`, so it is in force again after every reconnect.
 ///
 ///     StreamSubscription.quotes(["AAPL", "MSFT"], minIntervalMs: 250)
+///     StreamSubscription.bars(["AAPL"], timeframe: ._5m)
 ///     StreamSubscription.ordersAndPositions()
+///     StreamSubscription.appEvents()
 public struct StreamSubscription: Sendable, Hashable {
     public var channels: [StreamChannel]
     public var symbols: [String]
@@ -30,7 +40,7 @@ public struct StreamSubscription: Sendable, Hashable {
     public var accounts: StreamAccounts {
         didSet { accounts = accounts.canonical }
     }
-    /// TradersPost's own quote feeds to take quotes from (`massive`, `traderspost`; the `hello` lists them), instead of or besides accounts.
+    /// TradersPost's own market data feeds to take quotes and bars from (`massive`, `traderspost`; the `hello` lists them), instead of or besides accounts.
     /// For this, `assetClasses` and `events`, nil (the default) is left out, which the gateway reads as all. An empty list is sent and
     /// refused: it is never read as all.
     public var sources: [String]?
@@ -39,6 +49,10 @@ public struct StreamSubscription: Sendable, Hashable {
     public var events: [StreamOrderEvent]?
     /// At most one quote of a symbol in this many milliseconds (0 to 60000), the latest.
     public var minIntervalMs: Int?
+    /// How long each bar is: required for `bars`, and sent with them only.
+    public var timeframe: BarTimeframe?
+    /// The hours the `bars` of a stock cover, regular when nil. Other markets have one session.
+    public var session: BarSessionChoice?
     /// Set once every account it named was removed: an empty list of accounts is then left out, and the sources are what is asked for.
     var lostAccounts = false
 
@@ -49,7 +63,9 @@ public struct StreamSubscription: Sendable, Hashable {
         sources: [String]? = nil,
         assetClasses: [String]? = nil,
         events: [StreamOrderEvent]? = nil,
-        minIntervalMs: Int? = nil
+        minIntervalMs: Int? = nil,
+        timeframe: BarTimeframe? = nil,
+        session: BarSessionChoice? = nil
     ) {
         self.channels = channels
         self.symbols = symbols
@@ -58,11 +74,25 @@ public struct StreamSubscription: Sendable, Hashable {
         self.assetClasses = assetClasses
         self.events = events
         self.minIntervalMs = minIntervalMs
+        self.timeframe = timeframe
+        self.session = session
     }
 
     /// Quotes of `symbols` on the market endpoint. At least one symbol is required, with `sources` too.
     public static func quotes(_ symbols: [String], accounts: StreamAccounts = .all, sources: [String]? = nil, minIntervalMs: Int? = nil) -> StreamSubscription {
         StreamSubscription(channels: [.quotes], symbols: symbols, accounts: accounts, sources: sources, minIntervalMs: minIntervalMs)
+    }
+
+    /// Candlestick bars of `symbols` on the market endpoint: the one that is forming as it changes, then closed. At least one symbol is
+    /// required, with `sources` too. Subscribe once for each chart.
+    public static func bars(
+        _ symbols: [String],
+        timeframe: BarTimeframe,
+        session: BarSessionChoice? = nil,
+        accounts: StreamAccounts = .all,
+        sources: [String]? = nil
+    ) -> StreamSubscription {
+        StreamSubscription(channels: [.bars], symbols: symbols, accounts: accounts, sources: sources, timeframe: timeframe, session: session)
     }
 
     /// Orders, on the trading endpoint.
@@ -80,12 +110,35 @@ public struct StreamSubscription: Sendable, Hashable {
         StreamSubscription(channels: [.orders, .positions], accounts: accounts, assetClasses: assetClasses)
     }
 
-    /// Quotes of nothing: the gateway refuses it, and that would end the stream.
-    var isEmptyQuotes: Bool {
-        channels.contains(.quotes) && symbols.isEmpty
+    /// App events of your TradersPost account, on the events endpoint: signals and trades, or the channels you name. A channel of
+    /// a kind added later is named with `StreamChannel(rawValue:)`; the server refuses one it does not know. Events have no accounts
+    /// or symbols. They are not the `events` of `orders`, which narrow order updates.
+    public static func appEvents(_ channels: [StreamChannel] = [.signals, .trades]) -> StreamSubscription {
+        StreamSubscription(channels: channels)
     }
 
-    static let emptyQuotes = TradersPostStreamError(kind: .invalidCommand, message: "A subscription to quotes names at least one symbol: sources do not replace them.")
+    /// Quotes or bars, which name symbols.
+    var takesSymbols: Bool {
+        channels.contains(.quotes) || channels.contains(.bars)
+    }
+
+    /// Quotes or bars of nothing: the gateway refuses it, and that would end the stream.
+    var lacksSymbols: Bool {
+        takesSymbols && symbols.isEmpty
+    }
+
+    /// Why the gateway would refuse this subscription.
+    var problem: TradersPostStreamError? {
+        if lacksSymbols {
+            return TradersPostStreamError(kind: .invalidCommand, message: "A subscription to quotes or bars names at least one symbol: sources do not replace them.")
+        }
+
+        if channels.contains(.bars), timeframe == nil {
+            return TradersPostStreamError(kind: .invalidCommand, message: "A subscription to bars names a timeframe.")
+        }
+
+        return nil
+    }
 
     /// This subscription with `change` made to its symbols and, when it names them, its accounts.
     func applying(_ change: StreamSubscriptionChange) -> StreamSubscription {
@@ -119,7 +172,7 @@ public struct StreamSubscription: Sendable, Hashable {
 
         let kept = ids.filter { !gone.contains($0) }
 
-        guard !kept.isEmpty || (channels == [.quotes] && sources?.isEmpty == false) else { return .everything }
+        guard !kept.isEmpty || (channels.allSatisfy { $0 == .quotes || $0 == .bars } && sources?.isEmpty == false) else { return .everything }
 
         var result = self
         result.accounts = .only(kept)
@@ -151,6 +204,11 @@ public struct StreamSubscription: Sendable, Hashable {
         if let assetClasses { body["asset_classes"] = assetClasses }
         if let events { body["events"] = events.map(\.rawValue) }
         if let minIntervalMs { body["min_interval_ms"] = minIntervalMs }
+
+        if channels.contains(.bars) {
+            if let timeframe { body["timeframe"] = timeframe.rawValue }
+            if let session { body["session"] = session.rawValue }
+        }
 
         switch accounts {
         case .all:
@@ -214,7 +272,7 @@ public struct StreamSubscriptionHandle: Sendable, Hashable {
     }
 }
 
-/// A change to a subscription of a live stream: symbols of a quotes subscription, or accounts of a subscription that names them.
+/// A change to a subscription of a live stream: symbols of a quotes or bars subscription, or accounts of a subscription that names them.
 public struct StreamSubscriptionChange: Sendable, Hashable {
     public var addSymbols: [String]
     public var removeSymbols: [String]
