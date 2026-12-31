@@ -19,7 +19,7 @@ extension LenientStringEnum {
     }
 }
 
-/// The state of one upstream connection of a stream (`account.status`, `source.status`).
+/// The state of one upstream connection of a stream, in a `status` message.
 public enum StreamState: LenientStringEnum {
     case connecting, open, reconnecting, closed
     case unrecognized(String)
@@ -142,21 +142,6 @@ public enum StreamSnapshotReason: LenientStringEnum {
 }
 
 // MARK: shared pieces
-
-/// A connection account as a stream message names it.
-public struct StreamAccountRef: Sendable, Hashable, Codable {
-    public let connectionAccountId: String
-    public let mode: TradingMode
-    public let brokerSlug: String
-    public let platformBrokerSlug: String
-
-    enum CodingKeys: String, CodingKey {
-        case connectionAccountId = "connection_account_id"
-        case mode
-        case brokerSlug = "broker_slug"
-        case platformBrokerSlug = "platform_broker_slug"
-    }
-}
 
 /// An account of `hello`: the channels it carries on this endpoint.
 public struct StreamHelloAccount: Sendable, Hashable, Codable {
@@ -348,7 +333,8 @@ public struct StreamGoodbye: Sendable, Hashable, Codable {
     }
 }
 
-/// The accounts the credential may stream changed.
+/// The accounts the credential may stream changed. It is about the whole connection: `subscriptions` is empty, and `context`, `channel`,
+/// `event` and `occurredAt` are nil.
 public struct StreamAccessChanged: Sendable, Hashable, Codable {
     public struct Removed: Sendable, Hashable, Codable {
         public let connectionAccountId: String
@@ -362,25 +348,75 @@ public struct StreamAccessChanged: Sendable, Hashable, Codable {
     }
 
     public let ts: Date
+    /// Empty: it is for no subscription in particular.
+    public let subscriptions: [String]
+    /// Always nil today: it is about the credential.
+    public let context: StreamContext?
+    /// Always nil today.
+    public let channel: StreamChannel?
+    /// What happened, when the server names it: always nil today.
+    public let event: String?
+    /// When it happened; nil when the server does not say.
+    public let occurredAt: Date?
     public let added: [StreamHelloAccount]
     public let removed: [Removed]
     /// A hash of what the credential may stream: compare for equality only.
     public let grantVersion: Int
 
     enum CodingKeys: String, CodingKey {
-        case ts, added, removed
+        case ts, subscriptions, context, channel, event, data
+        case occurredAt = "occurred_at"
+    }
+
+    enum DataKeys: String, CodingKey { case access }
+
+    enum AccessKeys: String, CodingKey {
+        case added, removed
         case grantVersion = "grant_version"
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(ts, forKey: .ts)
+        try c.encode(subscriptions, forKey: .subscriptions)
+        try c.encode(context, forKey: .context)
+        try c.encode(channel, forKey: .channel)
+        try c.encode(event, forKey: .event)
+        try c.encode(occurredAt, forKey: .occurredAt)
+        var data = c.nestedContainer(keyedBy: DataKeys.self, forKey: .data)
+        var access = data.nestedContainer(keyedBy: AccessKeys.self, forKey: .access)
+        try access.encode(added, forKey: .added)
+        try access.encode(removed, forKey: .removed)
+        try access.encode(grantVersion, forKey: .grantVersion)
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        ts = try c.decode(Date.self, forKey: .ts)
+        subscriptions = try c.decodeIfPresent([String].self, forKey: .subscriptions) ?? []
+        context = try c.decodeIfPresent(StreamContext.self, forKey: .context)
+        channel = try c.decodeIfPresent(StreamChannel.self, forKey: .channel)
+        event = try c.decodeIfPresent(String.self, forKey: .event)
+        occurredAt = try c.decodeIfPresent(Date.self, forKey: .occurredAt)
+        let data = try c.nestedContainer(keyedBy: DataKeys.self, forKey: .data)
+        let access = try data.nestedContainer(keyedBy: AccessKeys.self, forKey: .access)
+        added = try access.decode([StreamHelloAccount].self, forKey: .added)
+        removed = try access.decode([Removed].self, forKey: .removed)
+        grantVersion = try access.decode(Int.self, forKey: .grantVersion)
     }
 }
 
-/// Where a quote or a bar came from: one of your accounts, or a market data feed of TradersPost.
-public struct StreamQuoteSource: Sendable, Hashable, Codable {
+/// Whose a message is: a connection account in one mode (`connectionAccountId`, `mode` and the broker slugs are set), a market data
+/// feed of TradersPost (`source` is set) or your TradersPost account (`accountId` is set).
+public struct StreamContext: Sendable, Hashable, Codable {
     public let connectionAccountId: String?
     public let mode: TradingMode?
     public let brokerSlug: String?
     public let platformBrokerSlug: String?
-    /// The id of the market data feed (`massive`), when it is from one.
+    /// The id of the market data feed, such as `massive`.
     public let source: String?
+    /// The id of your TradersPost account.
+    public let accountId: String?
 
     enum CodingKeys: String, CodingKey {
         case connectionAccountId = "connection_account_id"
@@ -388,6 +424,7 @@ public struct StreamQuoteSource: Sendable, Hashable, Codable {
         case brokerSlug = "broker_slug"
         case platformBrokerSlug = "platform_broker_slug"
         case source
+        case accountId = "account_id"
     }
 }
 
@@ -395,12 +432,44 @@ public struct StreamQuoteSource: Sendable, Hashable, Codable {
 public struct StreamQuote: Sendable, Hashable, Codable {
     public let ts: Date
     public let subscriptions: [String]
-    public let source: StreamQuoteSource
+    /// The account the quote is for, or the market data feed.
+    public let context: StreamContext
+    /// Always `.quotes`.
+    public let channel: StreamChannel
+    /// What happened, when the server names it: always nil today.
+    public let event: String?
+    /// When the source says it happened; nil when it does not say.
+    public let occurredAt: Date?
     public let quote: Quote
 
     enum CodingKeys: String, CodingKey {
-        case ts, subscriptions, source
-        case quote = "data"
+        case ts, subscriptions, context, channel, event, data
+        case occurredAt = "occurred_at"
+    }
+
+    enum DataKeys: String, CodingKey { case quote }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(ts, forKey: .ts)
+        try c.encode(subscriptions, forKey: .subscriptions)
+        try c.encode(context, forKey: .context)
+        try c.encode(channel, forKey: .channel)
+        try c.encode(event, forKey: .event)
+        try c.encode(occurredAt, forKey: .occurredAt)
+        var data = c.nestedContainer(keyedBy: DataKeys.self, forKey: .data)
+        try data.encode(quote, forKey: .quote)
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        ts = try c.decode(Date.self, forKey: .ts)
+        subscriptions = try c.decodeIfPresent([String].self, forKey: .subscriptions) ?? []
+        context = try c.decode(StreamContext.self, forKey: .context)
+        channel = try c.decode(StreamChannel.self, forKey: .channel)
+        event = try c.decodeIfPresent(String.self, forKey: .event)
+        occurredAt = try c.decodeIfPresent(Date.self, forKey: .occurredAt)
+        quote = try c.nestedContainer(keyedBy: DataKeys.self, forKey: .data).decode(Quote.self, forKey: .quote)
     }
 }
 
@@ -409,7 +478,14 @@ public struct StreamQuote: Sendable, Hashable, Codable {
 public struct StreamBar: Sendable, Hashable, Codable {
     public let ts: Date
     public let subscriptions: [String]
-    public let source: StreamQuoteSource
+    /// The account whose broker the bar came from, or the market data feed.
+    public let context: StreamContext
+    /// Always `.bars`.
+    public let channel: StreamChannel
+    /// What happened, when the server names it: always nil today.
+    public let event: String?
+    /// When the source says it happened; nil when it does not say.
+    public let occurredAt: Date?
     /// The symbol as TradersPost reads it.
     public let symbol: String
     public let timeframe: BarTimeframe
@@ -420,17 +496,27 @@ public struct StreamBar: Sendable, Hashable, Codable {
     /// The bar, as `client.bars.list` answers it.
     public let bar: Bar
 
-    enum CodingKeys: String, CodingKey { case ts, subscriptions, source, data }
-    enum DataKeys: String, CodingKey { case symbol, timeframe, session, closed }
+    enum CodingKeys: String, CodingKey {
+        case ts, subscriptions, context, channel, event, data
+        case occurredAt = "occurred_at"
+    }
+
+    enum DataKeys: String, CodingKey { case bar }
+
+    enum SeriesKeys: String, CodingKey { case symbol, timeframe, session, closed }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(ts, forKey: .ts)
         try c.encode(subscriptions, forKey: .subscriptions)
-        try c.encode(source, forKey: .source)
-        let data = c.superEncoder(forKey: .data)
-        try bar.encode(to: data)
-        var series = data.container(keyedBy: DataKeys.self)
+        try c.encode(context, forKey: .context)
+        try c.encode(channel, forKey: .channel)
+        try c.encode(event, forKey: .event)
+        try c.encode(occurredAt, forKey: .occurredAt)
+        var data = c.nestedContainer(keyedBy: DataKeys.self, forKey: .data)
+        let whole = data.superEncoder(forKey: .bar)
+        try bar.encode(to: whole)
+        var series = whole.container(keyedBy: SeriesKeys.self)
         try series.encode(symbol, forKey: .symbol)
         try series.encode(timeframe, forKey: .timeframe)
         try series.encode(session, forKey: .session)
@@ -441,9 +527,13 @@ public struct StreamBar: Sendable, Hashable, Codable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         ts = try c.decode(Date.self, forKey: .ts)
         subscriptions = try c.decodeIfPresent([String].self, forKey: .subscriptions) ?? []
-        source = try c.decode(StreamQuoteSource.self, forKey: .source)
-        bar = try c.decode(Bar.self, forKey: .data)
-        let series = try c.nestedContainer(keyedBy: DataKeys.self, forKey: .data)
+        context = try c.decode(StreamContext.self, forKey: .context)
+        channel = try c.decode(StreamChannel.self, forKey: .channel)
+        event = try c.decodeIfPresent(String.self, forKey: .event)
+        occurredAt = try c.decodeIfPresent(Date.self, forKey: .occurredAt)
+        let data = try c.nestedContainer(keyedBy: DataKeys.self, forKey: .data)
+        bar = try data.decode(Bar.self, forKey: .bar)
+        let series = try data.nestedContainer(keyedBy: SeriesKeys.self, forKey: .bar)
         symbol = try series.decode(String.self, forKey: .symbol)
         timeframe = try series.decode(BarTimeframe.self, forKey: .timeframe)
         session = try series.decode(BarList.Session.self, forKey: .session)
@@ -462,43 +552,56 @@ public struct StreamFill: Sendable, Hashable, Codable {
     }
 }
 
-/// The complete order after a change, in the shape REST uses.
+/// The complete order after a change, in the shape REST uses, and the fill that caused it.
 public struct StreamOrderUpdate: Sendable, Hashable, Codable {
     public let ts: Date
     public let subscriptions: [String]
-    public let account: StreamAccountRef
-    /// Rises by one for each account and stream on the socket: a gap means something was missed (`resync`).
-    public let seq: Int
+    /// The connection account the order is on.
+    public let context: StreamContext
+    /// Always `.orders`.
+    public let channel: StreamChannel
     public let event: StreamOrderEvent
+    /// When the broker says it happened; nil when it does not say.
+    public let occurredAt: Date?
+    /// Rises by one for each account and channel on the socket: a gap means something was missed (`resync`).
+    public let seq: Int
     public let order: Order
-    /// What it filled, when the event is a fill.
+    /// The execution that caused the change; nil when nothing filled.
     public let fill: StreamFill?
 
     enum CodingKeys: String, CodingKey {
-        case ts, subscriptions, seq, event, fill
-        case order = "data"
+        case ts, subscriptions, context, channel, event, seq, data
+        case occurredAt = "occurred_at"
     }
+
+    enum DataKeys: String, CodingKey { case order, fill }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(ts, forKey: .ts)
         try c.encode(subscriptions, forKey: .subscriptions)
-        try account.encode(to: encoder)
-        try c.encode(seq, forKey: .seq)
+        try c.encode(context, forKey: .context)
+        try c.encode(channel, forKey: .channel)
         try c.encode(event, forKey: .event)
-        try c.encode(order, forKey: .order)
-        try c.encodeIfPresent(fill, forKey: .fill)
+        try c.encode(occurredAt, forKey: .occurredAt)
+        try c.encode(seq, forKey: .seq)
+        var data = c.nestedContainer(keyedBy: DataKeys.self, forKey: .data)
+        try data.encode(order, forKey: .order)
+        try data.encode(fill, forKey: .fill)
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         ts = try c.decode(Date.self, forKey: .ts)
         subscriptions = try c.decodeIfPresent([String].self, forKey: .subscriptions) ?? []
-        account = try StreamAccountRef(from: decoder)
-        seq = try c.decode(Int.self, forKey: .seq)
+        context = try c.decode(StreamContext.self, forKey: .context)
+        channel = try c.decode(StreamChannel.self, forKey: .channel)
         event = try c.decode(StreamOrderEvent.self, forKey: .event)
-        order = try c.decode(Order.self, forKey: .order)
-        fill = try c.decodeIfPresent(StreamFill.self, forKey: .fill)
+        occurredAt = try c.decodeIfPresent(Date.self, forKey: .occurredAt)
+        seq = try c.decode(Int.self, forKey: .seq)
+        let data = try c.nestedContainer(keyedBy: DataKeys.self, forKey: .data)
+        order = try data.decode(Order.self, forKey: .order)
+        fill = try data.decodeIfPresent(StreamFill.self, forKey: .fill)
     }
 }
 
@@ -522,31 +625,47 @@ public struct StreamPositionChange: Sendable, Hashable, Codable {
 public struct StreamPositionUpdate: Sendable, Hashable, Codable {
     public let ts: Date
     public let subscriptions: [String]
-    public let account: StreamAccountRef
+    /// The connection account the position is on.
+    public let context: StreamContext
+    /// Always `.positions`.
+    public let channel: StreamChannel
+    /// What happened, when the server names it: always nil today.
+    public let event: String?
+    /// When the broker says it happened; nil when it does not say.
+    public let occurredAt: Date?
     public let seq: Int
     public let change: StreamPositionChange
 
     enum CodingKeys: String, CodingKey {
-        case ts, subscriptions, seq
-        case change = "data"
+        case ts, subscriptions, context, channel, event, seq, data
+        case occurredAt = "occurred_at"
     }
+
+    enum DataKeys: String, CodingKey { case position }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(ts, forKey: .ts)
         try c.encode(subscriptions, forKey: .subscriptions)
-        try account.encode(to: encoder)
+        try c.encode(context, forKey: .context)
+        try c.encode(channel, forKey: .channel)
+        try c.encode(event, forKey: .event)
+        try c.encode(occurredAt, forKey: .occurredAt)
         try c.encode(seq, forKey: .seq)
-        try c.encode(change, forKey: .change)
+        var data = c.nestedContainer(keyedBy: DataKeys.self, forKey: .data)
+        try data.encode(change, forKey: .position)
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         ts = try c.decode(Date.self, forKey: .ts)
         subscriptions = try c.decodeIfPresent([String].self, forKey: .subscriptions) ?? []
-        account = try StreamAccountRef(from: decoder)
+        context = try c.decode(StreamContext.self, forKey: .context)
+        channel = try c.decode(StreamChannel.self, forKey: .channel)
+        event = try c.decodeIfPresent(String.self, forKey: .event)
+        occurredAt = try c.decodeIfPresent(Date.self, forKey: .occurredAt)
         seq = try c.decode(Int.self, forKey: .seq)
-        change = try c.decode(StreamPositionChange.self, forKey: .change)
+        change = try c.nestedContainer(keyedBy: DataKeys.self, forKey: .data).decode(StreamPositionChange.self, forKey: .position)
     }
 }
 
@@ -556,12 +675,21 @@ public struct StreamSnapshot: Sendable, Hashable, Codable {
     public enum Items: Sendable, Hashable {
         case orders([Order])
         case positions([Position])
+        /// The data of a channel this version does not know, as it came.
+        case unrecognized([String: JSONValue])
     }
 
     public let ts: Date
-    public let subscriptionId: String
-    public let account: StreamAccountRef
-    public let stream: StreamChannel
+    /// The subscription it is for (one id).
+    public let subscriptions: [String]
+    /// The connection account the state is of.
+    public let context: StreamContext
+    /// Which channel this is the state of: `.orders` or `.positions`.
+    public let channel: StreamChannel
+    /// What happened, when the server names it: always nil today.
+    public let event: String?
+    /// When the source says it happened: always nil today (`asOf` says when the state was read).
+    public let occurredAt: Date?
     public let seq: Int
     public let asOf: Date
     public let reason: StreamSnapshotReason
@@ -571,18 +699,21 @@ public struct StreamSnapshot: Sendable, Hashable, Codable {
     public let items: Items
 
     enum CodingKeys: String, CodingKey {
-        case ts, stream, seq, reason, part, parts
-        case subscriptionId = "subscription_id"
+        case ts, subscriptions, context, channel, event, seq, reason, part, parts, data
+        case occurredAt = "occurred_at"
         case asOf = "as_of"
-        case data
     }
+
+    enum DataKeys: String, CodingKey { case orders, positions }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(ts, forKey: .ts)
-        try c.encode(subscriptionId, forKey: .subscriptionId)
-        try account.encode(to: encoder)
-        try c.encode(stream, forKey: .stream)
+        try c.encode(subscriptions, forKey: .subscriptions)
+        try c.encode(context, forKey: .context)
+        try c.encode(channel, forKey: .channel)
+        try c.encode(event, forKey: .event)
+        try c.encode(occurredAt, forKey: .occurredAt)
         try c.encode(seq, forKey: .seq)
         try c.encode(asOf, forKey: .asOf)
         try c.encode(reason, forKey: .reason)
@@ -590,115 +721,216 @@ public struct StreamSnapshot: Sendable, Hashable, Codable {
         try c.encode(parts, forKey: .parts)
 
         switch items {
-        case let .orders(orders): try c.encode(orders, forKey: .data)
-        case let .positions(positions): try c.encode(positions, forKey: .data)
+        case let .orders(orders):
+            var data = c.nestedContainer(keyedBy: DataKeys.self, forKey: .data)
+            try data.encode(orders, forKey: .orders)
+        case let .positions(positions):
+            var data = c.nestedContainer(keyedBy: DataKeys.self, forKey: .data)
+            try data.encode(positions, forKey: .positions)
+        case let .unrecognized(data):
+            try c.encode(data, forKey: .data)
         }
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         ts = try c.decode(Date.self, forKey: .ts)
-        subscriptionId = try c.decode(String.self, forKey: .subscriptionId)
-        account = try StreamAccountRef(from: decoder)
-        stream = try c.decode(StreamChannel.self, forKey: .stream)
+        subscriptions = try c.decodeIfPresent([String].self, forKey: .subscriptions) ?? []
+        context = try c.decode(StreamContext.self, forKey: .context)
+        channel = try c.decode(StreamChannel.self, forKey: .channel)
+        event = try c.decodeIfPresent(String.self, forKey: .event)
+        occurredAt = try c.decodeIfPresent(Date.self, forKey: .occurredAt)
         seq = try c.decode(Int.self, forKey: .seq)
         asOf = try c.decode(Date.self, forKey: .asOf)
         reason = try c.decode(StreamSnapshotReason.self, forKey: .reason)
         part = try c.decodeIfPresent(Int.self, forKey: .part) ?? 1
         parts = try c.decodeIfPresent(Int.self, forKey: .parts) ?? 1
 
-        if stream == .positions {
-            items = .positions(try c.decode([Position].self, forKey: .data))
-        } else {
-            items = .orders(try c.decode([Order].self, forKey: .data))
+        switch channel {
+        case .orders:
+            items = .orders(try c.nestedContainer(keyedBy: DataKeys.self, forKey: .data).decode([Order].self, forKey: .orders))
+        case .positions:
+            items = .positions(try c.nestedContainer(keyedBy: DataKeys.self, forKey: .data).decode([Position].self, forKey: .positions))
+        default:
+            items = .unrecognized(try c.decode([String: JSONValue].self, forKey: .data))
         }
     }
 }
 
-/// One broker's connection (or one of TradersPost's feeds) is down, reconnecting or back. A failing broker never closes your socket.
+/// The upstream of a channel is down, reconnecting or back, for whoever `context` names: a connection account, a market data feed
+/// (`context.source`) or, for a channel of app events, your TradersPost account (`context.accountId`). A failing broker never closes your
+/// socket. While a channel of app events is not open, events are not being received, and none of them is sent later.
 public struct StreamStatus: Sendable, Hashable, Codable {
     public let ts: Date
-    /// The account, for an `account.status`; nil for a `source.status`.
-    public let account: StreamAccountRef?
-    /// The id of the market data feed, for a `source.status`.
-    public let source: String?
+    public let subscriptions: [String]
+    /// Whose upstream it is.
+    public let context: StreamContext
     public let channel: StreamChannel
+    /// What happened, when the server names it: always nil today.
+    public let event: String?
+    /// When it entered this state, the same as `since`.
+    public let occurredAt: Date?
     public let state: StreamState
+    /// Why it is not open; nil when it is, and when no reason is known.
     public let reason: StreamFailureReason?
-    public let since: Date?
+    /// When it entered this state.
+    public let since: Date
 
     enum CodingKeys: String, CodingKey {
-        case ts, source, channel, state, reason, since
-        case connectionAccountId = "connection_account_id"
+        case ts, subscriptions, context, channel, event, data
+        case occurredAt = "occurred_at"
     }
+
+    enum DataKeys: String, CodingKey { case status }
+
+    enum StatusKeys: String, CodingKey { case state, reason, since }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(ts, forKey: .ts)
-        try account?.encode(to: encoder)
-        try c.encodeIfPresent(source, forKey: .source)
+        try c.encode(subscriptions, forKey: .subscriptions)
+        try c.encode(context, forKey: .context)
         try c.encode(channel, forKey: .channel)
-        try c.encode(state, forKey: .state)
-        try c.encodeIfPresent(reason, forKey: .reason)
-        try c.encodeIfPresent(since, forKey: .since)
+        try c.encode(event, forKey: .event)
+        try c.encode(occurredAt, forKey: .occurredAt)
+        var data = c.nestedContainer(keyedBy: DataKeys.self, forKey: .data)
+        var status = data.nestedContainer(keyedBy: StatusKeys.self, forKey: .status)
+        try status.encode(state, forKey: .state)
+        try status.encode(reason, forKey: .reason)
+        try status.encode(since, forKey: .since)
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         ts = try c.decode(Date.self, forKey: .ts)
-        account = c.contains(.connectionAccountId) ? try StreamAccountRef(from: decoder) : nil
-        source = try c.decodeIfPresent(String.self, forKey: .source)
+        subscriptions = try c.decodeIfPresent([String].self, forKey: .subscriptions) ?? []
+        context = try c.decode(StreamContext.self, forKey: .context)
         channel = try c.decode(StreamChannel.self, forKey: .channel)
-        state = try c.decode(StreamState.self, forKey: .state)
-        reason = try c.decodeIfPresent(StreamFailureReason.self, forKey: .reason)
-        since = try c.decodeIfPresent(Date.self, forKey: .since)
+        event = try c.decodeIfPresent(String.self, forKey: .event)
+        occurredAt = try c.decodeIfPresent(Date.self, forKey: .occurredAt)
+        let status = try c.nestedContainer(keyedBy: DataKeys.self, forKey: .data).nestedContainer(keyedBy: StatusKeys.self, forKey: .status)
+        state = try status.decode(StreamState.self, forKey: .state)
+        reason = try status.decodeIfPresent(StreamFailureReason.self, forKey: .reason)
+        since = try status.decode(Date.self, forKey: .since)
     }
 }
 
+/// The ids of a signal, to read it from REST.
+public struct StreamSignal: Sendable, Hashable, Codable {
+    public let id: String
+    /// The webhook that received it.
+    public let webhookId: String
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case webhookId = "webhook_id"
+    }
+}
+
+/// The ids and the status of a trade, to read it from REST.
+public struct StreamTrade: Sendable, Hashable, Codable {
+    public let id: String
+    /// The strategy subscription the trade is of.
+    public let subscriptionId: String
+    public let strategyId: String
+    public let status: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, status
+        case subscriptionId = "subscription_id"
+        case strategyId = "strategy_id"
+    }
+}
+
+/// What changed in the saved Analytics results.
+public struct StreamAnalytics: Sendable, Hashable, Codable {
+    /// The id of your TradersPost account: the event is about all its results.
+    public let id: String
+}
+
 /// Something that happened on your TradersPost account, from the events endpoint: a signal received, a trade done. Any frame of this
-/// shape is one, so a new kind of event is read too: `type`, `stream` and `event` are open. There is no replay, and an event may arrive
+/// shape is one, so a new kind of event is read too: `type`, `channel` and `event` are open. There is no replay, and an event may arrive
 /// twice: drop a repeat by `eventId`.
 public struct StreamAppEvent: Sendable, Hashable, Codable {
     /// The kind, such as `signal` or `trade`.
     public let type: String
     /// The channel, such as `signals` or `trades`.
-    public let stream: StreamChannel
+    public let channel: StreamChannel
     /// What happened, such as `created` or `submitted`.
     public let event: String
     public let eventId: String
-    /// The id of your TradersPost account.
-    public let accountId: String
-    public let occurredAt: Date
-    /// The ids to read it with, such as `id` and `subscription_id`; keys this version does not know are kept.
+    /// Your TradersPost account (`context.accountId`).
+    public let context: StreamContext
+    /// When it happened; nil when the server does not say.
+    public let occurredAt: Date?
+    /// The signal of a `signal` event.
+    public let signal: StreamSignal?
+    /// The trade of a `trade` event.
+    public let trade: StreamTrade?
+    /// What an `analytics` event is about.
+    public let analytics: StreamAnalytics?
+    /// The data as it came: the object of a kind this version does not know is here, under its own name.
     public let data: [String: JSONValue]
     public let subscriptions: [String]
     public let ts: Date?
 
     enum CodingKeys: String, CodingKey {
-        case type, stream, event, data, subscriptions, ts
+        case type, context, channel, event, data, subscriptions, ts
         case eventId = "event_id"
-        case accountId = "account_id"
         case occurredAt = "occurred_at"
+    }
+
+    enum DataKeys: String, CodingKey { case signal, trade, analytics }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(type, forKey: .type)
+        try c.encodeIfPresent(ts, forKey: .ts)
+        try c.encode(subscriptions, forKey: .subscriptions)
+        try c.encode(context, forKey: .context)
+        try c.encode(channel, forKey: .channel)
+        try c.encode(event, forKey: .event)
+        try c.encode(eventId, forKey: .eventId)
+        try c.encode(occurredAt, forKey: .occurredAt)
+        try c.encode(data, forKey: .data)
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         type = try c.decode(String.self, forKey: .type)
-        stream = try c.decode(StreamChannel.self, forKey: .stream)
+        channel = try c.decode(StreamChannel.self, forKey: .channel)
         event = try c.decode(String.self, forKey: .event)
         eventId = try c.decode(String.self, forKey: .eventId)
-        accountId = try c.decode(String.self, forKey: .accountId)
-        occurredAt = try c.decode(Date.self, forKey: .occurredAt)
+        context = try c.decode(StreamContext.self, forKey: .context)
+        occurredAt = try c.decodeIfPresent(Date.self, forKey: .occurredAt)
         data = try c.decode([String: JSONValue].self, forKey: .data)
+        let typed = try c.nestedContainer(keyedBy: DataKeys.self, forKey: .data)
+        signal = try? typed.decode(StreamSignal.self, forKey: .signal)
+        trade = try? typed.decode(StreamTrade.self, forKey: .trade)
+        analytics = try? typed.decode(StreamAnalytics.self, forKey: .analytics)
         subscriptions = try c.decodeIfPresent([String].self, forKey: .subscriptions) ?? []
         ts = try c.decodeIfPresent(Date.self, forKey: .ts)
+
+        guard context.accountId != nil else {
+            throw DecodingError.dataCorruptedError(forKey: .context, in: c, debugDescription: "an app event names its TradersPost account")
+        }
     }
 }
 
-/// A message this version does not know, or one it knows but could not read: the type and the JSON as it came. A stream never fails
-/// on one.
-public struct StreamUnknownMessage: Sendable, Hashable, Encodable {
+/// A message this version does not know, or one it knows but could not read: what it says of the envelope every event has, and the JSON
+/// as it came. Each member is nil when the message has none, as one that is not an event. A stream never fails on one.
+public struct StreamUnknownMessage: Sendable, Hashable {
     public let type: String?
+    public let ts: Date?
+    /// The subscriptions it is for; empty when it is about the whole connection.
+    public let subscriptions: [String]?
+    public let context: StreamContext?
+    public let channel: StreamChannel?
+    public let event: String?
+    public let occurredAt: Date?
+    /// What it is about: an object of named objects or lists.
+    public let data: JSONValue?
+    /// The whole message; its text when it is not JSON.
     public let raw: JSONValue
     /// Why it could not be read, when its type is known.
     public let problem: String?
@@ -720,8 +952,7 @@ public enum StreamMessage: Sendable {
     case order(StreamOrderUpdate)
     case position(StreamPositionUpdate)
     case snapshot(StreamSnapshot)
-    case accountStatus(StreamStatus)
-    case sourceStatus(StreamStatus)
+    case status(StreamStatus)
     case appEvent(StreamAppEvent)
     case unknown(StreamUnknownMessage)
 }
@@ -756,10 +987,9 @@ extension StreamMessage: Encodable {
         case let .order(value): ("order", value)
         case let .position(value): ("position", value)
         case let .snapshot(value): ("snapshot", value)
-        case let .accountStatus(value): ("account.status", value)
-        case let .sourceStatus(value): ("source.status", value)
+        case let .status(value): ("status", value)
         case let .appEvent(value): (value.type, value)
-        case let .unknown(value): ("unknown", value)
+        case let .unknown(value): ("unknown", value.raw)
         }
 
         var container = encoder.container(keyedBy: TypeKey.self)
@@ -777,13 +1007,42 @@ extension StreamMessage {
 }
 
 enum StreamMessageParser {
-    private struct Envelope: Decodable {
+    private struct Head: Decodable {
         let type: String?
+    }
+
+    /// The envelope of a message that is not read as its type: a member of another shape reads as none.
+    private struct Envelope: Decodable {
+        var ts: Date?
+        var subscriptions: [String]?
+        var context: StreamContext?
+        var channel: StreamChannel?
+        var event: String?
+        var occurredAt: Date?
+        var data: JSONValue?
+
+        enum CodingKeys: String, CodingKey {
+            case ts, subscriptions, context, channel, event, data
+            case occurredAt = "occurred_at"
+        }
+
+        init() {}
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            ts = try? c.decodeIfPresent(Date.self, forKey: .ts)
+            subscriptions = try? c.decodeIfPresent([String].self, forKey: .subscriptions)
+            context = try? c.decodeIfPresent(StreamContext.self, forKey: .context)
+            channel = try? c.decodeIfPresent(StreamChannel.self, forKey: .channel)
+            event = try? c.decodeIfPresent(String.self, forKey: .event)
+            occurredAt = try? c.decodeIfPresent(Date.self, forKey: .occurredAt)
+            data = try? c.decodeIfPresent(JSONValue.self, forKey: .data)
+        }
     }
 
     static func parse(_ text: String, decoder: JSONDecoder) -> StreamMessage {
         let data = Data(text.utf8)
-        let type = (try? decoder.decode(Envelope.self, from: data))?.type
+        let type = (try? decoder.decode(Head.self, from: data))?.type
 
         do {
             switch type {
@@ -801,8 +1060,7 @@ enum StreamMessageParser {
             case "order": return .order(try decoder.decode(StreamOrderUpdate.self, from: data))
             case "position": return .position(try decoder.decode(StreamPositionUpdate.self, from: data))
             case "snapshot": return .snapshot(try decoder.decode(StreamSnapshot.self, from: data))
-            case "account.status": return .accountStatus(try decoder.decode(StreamStatus.self, from: data))
-            case "source.status": return .sourceStatus(try decoder.decode(StreamStatus.self, from: data))
+            case "status": return .status(try decoder.decode(StreamStatus.self, from: data))
             default:
                 // App events are told by their shape, so that a new kind needs no new version.
                 if let event = try? decoder.decode(StreamAppEvent.self, from: data) { return .appEvent(event) }
@@ -817,6 +1075,11 @@ enum StreamMessageParser {
     static func unknown(type: String?, data: Data, problem: String?, decoder: JSONDecoder) -> StreamMessage {
         let raw = (try? decoder.decode(JSONValue.self, from: data)) ?? .string(String(decoding: data, as: UTF8.self))
 
-        return .unknown(StreamUnknownMessage(type: type, raw: raw, problem: problem))
+        let envelope = (try? decoder.decode(Envelope.self, from: data)) ?? Envelope()
+
+        return .unknown(StreamUnknownMessage(
+            type: type, ts: envelope.ts, subscriptions: envelope.subscriptions, context: envelope.context, channel: envelope.channel,
+            event: envelope.event, occurredAt: envelope.occurredAt, data: envelope.data, raw: raw, problem: problem
+        ))
     }
 }

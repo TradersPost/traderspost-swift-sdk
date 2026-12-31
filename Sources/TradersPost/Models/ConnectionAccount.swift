@@ -36,8 +36,10 @@ public struct ConnectionAccount: Sendable, ModelBuilder, Codable, Hashable {
     public var brokerSlug: String
     /** The slug of the platform that powers the broker, such as projectx for the prop firm topstep. The same as `broker_slug` when no platform powers it. */
     public var platformBrokerSlug: String
+    /** The address of the broker's logo, an SVG image. Null when TradersPost has none. The logo is a trademark of the broker: use it only to show which broker is meant. */
+    public var logoUrl: String?
 
-    public init(id: String, mode: TradingMode, name: String, enabled: Bool, brokerAccountId: String, displayAccountId: String, entryLocked: Bool, entryLockUntil: Date?, connectionId: String, brokerId: String, broker: String, brokerSlug: String, platformBrokerSlug: String) {
+    public init(id: String, mode: TradingMode, name: String, enabled: Bool, brokerAccountId: String, displayAccountId: String, entryLocked: Bool, entryLockUntil: Date?, connectionId: String, brokerId: String, broker: String, brokerSlug: String, platformBrokerSlug: String, logoUrl: String?) {
         self.id = id
         self.mode = mode
         self.name = name
@@ -51,6 +53,7 @@ public struct ConnectionAccount: Sendable, ModelBuilder, Codable, Hashable {
         self.broker = broker
         self.brokerSlug = brokerSlug
         self.platformBrokerSlug = platformBrokerSlug
+        self.logoUrl = logoUrl
     }
 
     public enum CodingKeys: String, CodingKey, CaseIterable {
@@ -67,6 +70,7 @@ public struct ConnectionAccount: Sendable, ModelBuilder, Codable, Hashable {
         case broker
         case brokerSlug = "broker_slug"
         case platformBrokerSlug = "platform_broker_slug"
+        case logoUrl = "logo_url"
     }
 
     // Encodable protocol methods
@@ -86,6 +90,7 @@ public struct ConnectionAccount: Sendable, ModelBuilder, Codable, Hashable {
         try container.encode(broker, forKey: .broker)
         try container.encode(brokerSlug, forKey: .brokerSlug)
         try container.encode(platformBrokerSlug, forKey: .platformBrokerSlug)
+        try container.encode(logoUrl, forKey: .logoUrl)
     }
 }
 

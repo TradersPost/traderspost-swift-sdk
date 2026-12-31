@@ -17,7 +17,14 @@ for try await event in stream {
         // An event may arrive twice.
         guard seen.insert(appEvent.eventId).inserted else { continue }
 
-        print(appEvent.type, appEvent.event, appEvent.data["id"]?.stringValue ?? "-")
+        if let trade = appEvent.trade {
+            print("trade", appEvent.event, trade.id, trade.status)
+        } else if let signal = appEvent.signal {
+            print("signal", appEvent.event, signal.id)
+        } else {
+            // The object of any other kind is in `data`, under its own name.
+            print(appEvent.type, appEvent.event, appEvent.data)
+        }
     case let .message(.error(refused)):
         print("refused:", refused.code, refused.message)
     default:

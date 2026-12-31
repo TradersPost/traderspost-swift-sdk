@@ -257,7 +257,7 @@ final class OAuthTests: XCTestCase {
 
     func testTheScopesAndTheDefaultsAreTheOnesOfTheAPI() throws {
         let vectors = try Vectors.load()
-        let all: [Scope] = [.readAccount, .readTrading, .writeConfig, .writeTradingPaper, .writeTradingLive, .streamMarket, .streamTrading, .streamEvents]
+        let all: [Scope] = [.readAccount, .readTrading, .readAnalytics, .writeConfig, .writeTradingPaper, .writeTradingLive, .streamMarket, .streamTrading, .streamEvents]
         XCTAssertEqual(all.map(\.rawValue), vectors.scopes)
         XCTAssertEqual(Scope.defaults.map(\.rawValue), vectors.defaultScopes)
     }
@@ -1528,7 +1528,7 @@ final class OAuthTableTests: XCTestCase {
         "registeredClientFields.clientName": "clientName", "registeredClientFields.redirectUris": "redirectURIs",
         "registeredClientFields.grantTypes": "grantTypes", "registeredClientFields.responseTypes": "responseTypes",
         "registeredClientFields.tokenEndpointAuthMethod": "tokenEndpointAuthMethod",
-        "scopes.read:account": "readAccount", "scopes.read:trading": "readTrading", "scopes.write:config": "writeConfig",
+        "scopes.read:account": "readAccount", "scopes.read:trading": "readTrading", "scopes.read:analytics": "readAnalytics", "scopes.write:config": "writeConfig",
         "scopes.write:trading:paper": "writeTradingPaper", "scopes.write:trading:live": "writeTradingLive",
         "scopes.stream:market": "streamMarket", "scopes.stream:trading": "streamTrading", "scopes.stream:events": "streamEvents", "scopes.defaults": "defaults",
     ]
@@ -1558,7 +1558,7 @@ final class OAuthTableTests: XCTestCase {
         XCTAssertEqual(codes.count, 4)
 
         // The scope members carry the wire strings, and the defaults are the manifest's list.
-        let scopes = [Scope.readAccount, .readTrading, .writeConfig, .writeTradingPaper, .writeTradingLive, .streamMarket, .streamTrading, .streamEvents]
+        let scopes = [Scope.readAccount, .readTrading, .readAnalytics, .writeConfig, .writeTradingPaper, .writeTradingLive, .streamMarket, .streamTrading, .streamEvents]
         XCTAssertEqual(scopes.map(\.rawValue), try vectorRoot()["scopes"] as? [String])
         XCTAssertEqual(Scope.defaults.map(\.rawValue), try vectorRoot()["defaultScopes"] as? [String])
         XCTAssertEqual(OAuthError(code: "x").code, "x")

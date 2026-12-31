@@ -8,14 +8,14 @@ read and change your account, strategies, subscriptions, orders and positions fr
 | Package | Swift Package Manager (product and module `TradersPost`) |
 | Requires | Swift 6.0 or newer (tools 6.0); macOS 12, iOS 15, tvOS 15, watchOS 8 or newer, or Linux. Built and tested with Swift 6.0 and 6.1 on Linux, and on macOS. |
 | API | `https://api.traderspost.io`, version 1 (`/v1`) |
-| Status | **Preview.** Version 0.6.0 is published to the Swift Package Index. |
+| Status | **Preview.** Version 0.7.0 is published to the Swift Package Index. |
 
 ## Install
 
 Add the repository as a Swift Package Manager dependency:
 
 ```swift
-.package(url: "https://github.com/TradersPost/traderspost-swift-sdk", from: "0.6.0")
+.package(url: "https://github.com/TradersPost/traderspost-swift-sdk", from: "0.7.0")
 ```
 
 Then add the one library product to your target: `.product(name: "TradersPost", package: "traderspost-swift-sdk")`, and `import TradersPost`. It is the only product: Linux streaming needs nothing more.
@@ -272,7 +272,7 @@ for strategy in strategies.data {
 
 ## The client
 
-`TradersPostClient` is the entry point. It has one property per group of the API (`account`, `brokers`, `connectionAccounts`, `connections`, `options`, `orders`, `positions`, `quotes`, `signals`, `strategies`, `streaming`, `subscriptions`, `tickers` and `trades`) with one method per operation, named for what it does: the name the `tp` command line gives the operation.
+`TradersPostClient` is the entry point. It has one property per group of the API (`account`, `brokers`, `connectionAccounts`, `connections`, `market`, `options`, `orders`, `positions`, `quotes`, `signals`, `stocks`, `strategies`, `streaming`, `subscriptions`, `tickers` and `trades`) with one method per operation, named for what it does: the name the `tp` command line gives the operation.
 
 Every method is `async throws` and its arguments are labelled.
 
@@ -642,6 +642,16 @@ connects each socket with its ticket, subscribes, and opens only the sockets you
 orders and positions the trading endpoint, app events the events endpoint. A plan allows a few connections for each endpoint (the `limits` of the session say how many), and
 a newer connection beyond that closes the oldest with `4409`.
 
+### Events
+
+Whatever the server tells you about something is an **event**, and every event has the same fields: `type`, `ts`, `subscriptions` (which of
+yours it is for), `context` (whose it is: a connection account, a market data `source` or your TradersPost `account_id`), `channel`, `event`
+(what happened), `occurred_at` (when, as its source says) and `data`. A field that does not apply is null. `data` holds named objects:
+an order event has `order` and `fill`, a position event `position`, and so on.
+
+The server may add new types of event, new values and new fields at any time. The SDK hands you an event of a type it does not know with all of
+these fields readable, and never fails on a value or a field it does not know: ignore what you have no use for.
+
 `client.stream(_:subscriptions:)` opens a live WebSocket stream and gives it to you as an `AsyncSequence` of `StreamEvent`. It opens a session, connects, subscribes, keeps the connection alive, renews its ticket before it ends and reconnects after a failure, so the loop below is all there is to write:
 
 ```swift
@@ -695,6 +705,7 @@ do {
             switch snapshot.items {
             case let .orders(orders): print("snapshot of", orders.count, "orders")
             case let .positions(positions): print("snapshot of", positions.count, "positions")
+            case .unrecognized: break
             }
         case let .message(.order(update)):
             print(update.event, update.order.symbol, update.order.status, update.order.filledQuantity)
@@ -719,7 +730,7 @@ do {
 
 [`Examples/StreamOrders/main.swift`](Examples/StreamOrders/main.swift) is this one.
 
-App events come on the events endpoint as `.message(.appEvent(...))`. Ask for the `stream:events` scope (`Scope.streamEvents`). `.appEvents()` asks for `signals` and `trades`; pass channels to name others. Missed events are not replayed, so read from the REST API after every connect, and drop a repeat by its `eventId`:
+App events come on the events endpoint as `.message(.appEvent(...))`. Ask for the `stream:events` scope (`Scope.streamEvents`). `.appEvents()` asks for `signals` and `trades`; pass channels to name others. Missed events are not replayed, so read from the REST API after every connect, and drop a repeat by its `eventId`. `signal`, `trade` and `analytics` are what it is about, and `data` is the JSON of any kind:
 
 ```swift
 import Foundation
@@ -741,7 +752,14 @@ for try await event in stream {
         // An event may arrive twice.
         guard seen.insert(appEvent.eventId).inserted else { continue }
 
-        print(appEvent.type, appEvent.event, appEvent.data["id"]?.stringValue ?? "-")
+        if let trade = appEvent.trade {
+            print("trade", appEvent.event, trade.id, trade.status)
+        } else if let signal = appEvent.signal {
+            print("signal", appEvent.event, signal.id)
+        } else {
+            // The object of any other kind is in `data`, under its own name.
+            print(appEvent.type, appEvent.event, appEvent.data)
+        }
     case let .message(.error(refused)):
         print("refused:", refused.code, refused.message)
     default:
@@ -752,7 +770,9 @@ for try await event in stream {
 
 [`Examples/StreamAppEvents/main.swift`](Examples/StreamAppEvents/main.swift) is this one.
 
-Use `.orders()`, `.positions()` or `.ordersAndPositions()` on `.trading` for order and position updates. A message of a type the SDK does not know, or cannot read, is `.message(.unknown(...))` with the JSON kept, never an error. Enums are open: a new value arrives as `.unrecognized("value")`.
+Use `.orders()`, `.positions()` or `.ordersAndPositions()` on `.trading` for order and position updates. A message of a type the SDK does not know, or cannot read, is `.message(.unknown(...))`, never an error: `type`, `ts`, `subscriptions`, `context`, `channel`, `event`, `occurredAt` and `data` are what it says of the envelope (nil where it has none), and `raw` is the JSON as it came. Enums are open: a new value arrives as `.unrecognized("value")`.
+
+`context` (a `StreamContext`) says whose a message is: `connectionAccountId`, `mode`, `brokerSlug` and `platformBrokerSlug` of a broker account, the `source` of a market data feed, or the `accountId` of your TradersPost account. A `.status` says how the channel of that `context` stands (`state`, `reason`, `since`): one with `context.accountId` is about your app events. `.order` has the complete `order` and the `fill` that changed it, nil when nothing filled. `occurredAt` is nil when the source gives no time.
 
 On Apple platforms the stream uses `URLSessionWebSocketTask`. Foundation on Linux has no working WebSocket, so there the stream uses `NIOStreamTransport`, built on SwiftNIO and WebSocketKit. It is the default of `client.stream`: nothing to add or import, and the package's dependencies on SwiftNIO are built on Linux only.
 
@@ -780,8 +800,7 @@ take about 11 seconds), and so they do again after a reconnect. Those already ac
 
 The events endpoint tells you what happens on your account: `signals` as they are received and `trades` as they are done.
 Name the `analytics` channel to hear when your saved Analytics results change. The token needs `stream:events`, which is not among the scopes an OAuth sign-in asks for by default: ask for it. An event names what happened (`type`,
-`event`) and carries the ids to read it with in `data`. New kinds of event and new `event` values are added over time, so pass through or
-ignore what you do not know.
+`event`), and `data` carries the ids to read it with, under the event's `type` (`data.trade`).
 
 There is no `seq`, snapshot or replay. An event that happens while you are not connected is not sent later: after every connect and
 reconnect, read what you need from the REST API. Now and then an event arrives twice: drop a repeat by its `event_id`.
@@ -800,10 +819,16 @@ carries orders and positions) is never retried: the stream ends at once, without
 trading endpoint. A token with only `stream:trading` and no account that streams orders or positions has no session at all: the API
 answers `422` `no_streamable_accounts`.
 
+### Accounts whose broker streams no quotes
+
+An account whose broker streams no quotes (Tradovate, for example) has the channels `quotes` and `bars` too. They carry TradersPost's own
+market data, tagged with the account's id, and the `source` inside each quote is `traderspost`. There are no bars of futures
+yet. Read the history of its bars from the market data source `traderspost`, not from the account.
+
 ### Live bars
 
 A chart needs the bars there are and the ones that come. Read the first with a `list` of the bars resource, stream the second, and take both
-from the same account or source: the bars of two sources differ.
+from the same account or source: the bars of two sources differ. An account whose broker streams no quotes is the exception above.
 
 ```swift
 var chart: [Date: Bar] = [:]
@@ -831,10 +856,10 @@ for try await event in stream {
 - `volume` is null where the source counts none (forex), and can be while a bar is forming.
 - To leave no hole, subscribe first and hold what arrives, then read the history, then merge by `time` and let the live bar win. Do the same
   after a reconnect, from your last closed bar: missed bars are not sent again.
-- The connection to the broker or the feed can drop while yours stays up. Then no reconnect tells you: an `account.status` (or
-  `source.status`) for the channel `bars` says `reconnecting`, and later `open`. Read the history again when it is `open` again.
+- The connection to the broker or the feed can drop while yours stays up. Then no reconnect tells you: a `status`
+  event for the channel `bars` says `reconnecting`, and later `open`. Read the history again when it is `open` again.
 
-In Swift: `.quotes(["AAPL"])` (accounts `.all`) or `.quotes(["AAPL"], accounts: .only([paperAccountId]))` delivers quotes tagged with the Paper account's `connectionAccountId`, and `.quotes(["AAPL"], sources: ["massive"])` names one of TradersPost's own feeds (`hello.sources` lists them): a quote from a source has `quote.source.source` set and no `connectionAccountId`.
+In Swift: `.quotes(["AAPL"])` (accounts `.all`) or `.quotes(["AAPL"], accounts: .only([paperAccountId]))` delivers quotes tagged with the Paper account's `connectionAccountId`, and `.quotes(["AAPL"], sources: ["massive"])` names one of TradersPost's own feeds (`hello.sources` lists them): a quote from a source has `quote.context.source` set and no `connectionAccountId`.
 
 `client.stream(.trading, ...)` on a session with no trading endpoint fails at once with a `TradersPostStreamError` of kind `.noScope`, whose message says which of the two reasons applies; it does not connect or retry. `TradersPostStreamError.code`, `status` and `requestId` are the API's when a session was refused, so `422 no_streamable_accounts` is `error.code`. For a Paper account, poll `client.orders` and `client.positions`.
 

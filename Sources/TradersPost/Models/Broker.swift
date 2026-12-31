@@ -26,8 +26,10 @@ public struct Broker: Sendable, ModelBuilder, Codable, Hashable {
     public var poweredBy: [String]
     /** The asset classes the broker can trade. */
     public var assetClasses: [AssetClass]
+    /** The address of the broker's logo, an SVG image. Null when TradersPost has none. The logo is a trademark of the broker: use it only to show which broker is meant. */
+    public var logoUrl: String?
 
-    public init(id: String, slug: String, name: String, isPropFirm: Bool, supportsOauth: Bool, modes: [TradingMode], poweredBy: [String], assetClasses: [AssetClass]) {
+    public init(id: String, slug: String, name: String, isPropFirm: Bool, supportsOauth: Bool, modes: [TradingMode], poweredBy: [String], assetClasses: [AssetClass], logoUrl: String?) {
         self.id = id
         self.slug = slug
         self.name = name
@@ -36,6 +38,7 @@ public struct Broker: Sendable, ModelBuilder, Codable, Hashable {
         self.modes = modes
         self.poweredBy = poweredBy
         self.assetClasses = assetClasses
+        self.logoUrl = logoUrl
     }
 
     public enum CodingKeys: String, CodingKey, CaseIterable {
@@ -47,6 +50,7 @@ public struct Broker: Sendable, ModelBuilder, Codable, Hashable {
         case modes
         case poweredBy = "powered_by"
         case assetClasses = "asset_classes"
+        case logoUrl = "logo_url"
     }
 
     // Encodable protocol methods
@@ -61,6 +65,7 @@ public struct Broker: Sendable, ModelBuilder, Codable, Hashable {
         try container.encode(modes, forKey: .modes)
         try container.encode(poweredBy, forKey: .poweredBy)
         try container.encode(assetClasses, forKey: .assetClasses)
+        try container.encode(logoUrl, forKey: .logoUrl)
     }
 }
 
