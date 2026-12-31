@@ -14,6 +14,7 @@ do {
             switch snapshot.items {
             case let .orders(orders): print("snapshot of", orders.count, "orders")
             case let .positions(positions): print("snapshot of", positions.count, "positions")
+            case .unrecognized: break
             }
         case let .message(.order(update)):
             print(update.event, update.order.symbol, update.order.status, update.order.filledQuantity)

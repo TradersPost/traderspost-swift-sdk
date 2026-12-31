@@ -33,6 +33,8 @@ public struct Scope: RawRepresentable, Hashable, Sendable, Codable, ExpressibleB
 
     public static let readAccount = Scope(rawValue: "read:account")
     public static let readTrading = Scope(rawValue: "read:trading")
+    /// The results of the Analytics page. Not in `defaults`: a server without it refuses the whole sign-in.
+    public static let readAnalytics = Scope(rawValue: "read:analytics")
     public static let writeConfig = Scope(rawValue: "write:config")
     public static let writeTradingPaper = Scope(rawValue: "write:trading:paper")
     public static let writeTradingLive = Scope(rawValue: "write:trading:live")
@@ -41,8 +43,8 @@ public struct Scope: RawRepresentable, Hashable, Sendable, Codable, ExpressibleB
     /// App events (signals, trades) on the events stream. Not in `defaults`: a server without it refuses the whole sign-in.
     public static let streamEvents = Scope(rawValue: "stream:events")
 
-    /// The scopes to ask for when the app has no reason to ask for more: everything except trading with real money and app events, which an app
-    /// asks for on purpose with `writeTradingLive` and `streamEvents`.
+    /// The scopes to ask for when the app has no reason to ask for more: everything except trading with real money, trading analytics and
+    /// app events, which an app asks for on purpose with `writeTradingLive`, `readAnalytics` and `streamEvents`.
     public static let defaults: [Scope] = [.readAccount, .readTrading, .writeConfig, .writeTradingPaper, .streamMarket, .streamTrading]
 
     static func join(_ scopes: [Scope]) -> String {
@@ -723,7 +725,7 @@ public struct OAuth: Sendable, CustomStringConvertible, CustomDebugStringConvert
 
     /// Builds the authorization request with S256 PKCE and a state. It sends nothing. The authorization endpoint is the production page
     /// unless the configuration names another (``OAuthConfig/withMetadata(_:)``). No `scopes` leaves `scope` out, which the server reads as
-    /// the read scopes only (`read:account`, `read:trading`). Leave `state` out for a random one (the better choice). `resource` (RFC 8707) is
+    /// the read scopes only (`read:account`, `read:trading`, `read:analytics`). Leave `state` out for a random one (the better choice). `resource` (RFC 8707) is
     /// the API address, which the server accepts with or without the trailing slash (`https://api.traderspost.io`), so leave it out unless a server asks.
     public func newAuthorizationRequest(redirectURI: String, scopes: [Scope] = [], state: String? = nil, resource: String? = nil) throws -> AuthorizationRequest {
         guard !config.clientID.isEmpty else {

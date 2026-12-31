@@ -7,15 +7,18 @@ import FoundationNetworking
 /// The client as a protocol, so that code which takes a client can be given a test double. `TradersPostClient` is the implementation.
 public protocol TradersPostClientProtocol: Sendable {
     var account: any AccountResourceProtocol { get }
+    var analytics: any AnalyticsResourceProtocol { get }
     var bars: any BarsResourceProtocol { get }
     var brokers: any BrokersResourceProtocol { get }
     var connectionAccounts: any ConnectionAccountsResourceProtocol { get }
     var connections: any ConnectionsResourceProtocol { get }
+    var market: any MarketResourceProtocol { get }
     var options: any OptionsResourceProtocol { get }
     var orders: any OrdersResourceProtocol { get }
     var positions: any PositionsResourceProtocol { get }
     var quotes: any QuotesResourceProtocol { get }
     var signals: any SignalsResourceProtocol { get }
+    var stocks: any StocksResourceProtocol { get }
     var strategies: any StrategiesResourceProtocol { get }
     var streaming: any StreamingResourceProtocol { get }
     var subscriptions: any SubscriptionsResourceProtocol { get }
@@ -32,6 +35,70 @@ public protocol AccountResourceProtocol: Sendable {
 extension AccountResourceProtocol {
     public func get(options: RequestOptions? = nil) async throws -> AccountDetails {
         try await get(options: options ?? RequestOptions())
+    }
+}
+
+/// The `Analytics` operations of the API (`client.analytics`).
+public protocol AnalyticsResourceProtocol: Sendable {
+    /// Get the analytics breakdown
+    func getBreakdown(groupBy: AnalyticsGroupBy, dateRange: DateRange?, startDate: String?, endDate: String?, connectionAccountId: String?, mode: TradingMode?, strategyId: String?, subscriptionId: String?, assetClass: AnalyticsAssetClass?, symbols: String?, side: OrderSide?, sentiment: AnalyticsSentiment?, status: AnalyticsTradeStatus?, pendingSettlement: Bool?, options: RequestOptions) async throws -> AnalyticsBreakdown
+
+    /// Get the analytics calendar
+    func getCalendar(interval: AnalyticsCalendarInterval?, dateRange: DateRange?, startDate: String?, endDate: String?, connectionAccountId: String?, mode: TradingMode?, strategyId: String?, subscriptionId: String?, assetClass: AnalyticsAssetClass?, symbols: String?, side: OrderSide?, sentiment: AnalyticsSentiment?, status: AnalyticsTradeStatus?, pendingSettlement: Bool?, options: RequestOptions) async throws -> AnalyticsCalendar
+
+    /// Get the cumulative P&L
+    func getCumulativePnl(dateRange: DateRange?, startDate: String?, endDate: String?, connectionAccountId: String?, mode: TradingMode?, strategyId: String?, subscriptionId: String?, assetClass: AnalyticsAssetClass?, symbols: String?, side: OrderSide?, sentiment: AnalyticsSentiment?, status: AnalyticsTradeStatus?, pendingSettlement: Bool?, options: RequestOptions) async throws -> AnalyticsCumulativePnl
+
+    /// Get the analytics summary
+    func getSummary(dateRange: DateRange?, startDate: String?, endDate: String?, connectionAccountId: String?, mode: TradingMode?, strategyId: String?, subscriptionId: String?, assetClass: AnalyticsAssetClass?, symbols: String?, side: OrderSide?, sentiment: AnalyticsSentiment?, status: AnalyticsTradeStatus?, pendingSettlement: Bool?, options: RequestOptions) async throws -> AnalyticsSummary
+
+    /// Get an analytics trade
+    func getTrade(id: String, options: RequestOptions) async throws -> AnalyticsTrade
+
+    /// List analytics trades
+    func listTrades(orderBy: AnalyticsListTradesOrderBy?, dateRange: DateRange?, startDate: String?, endDate: String?, connectionAccountId: String?, mode: TradingMode?, strategyId: String?, subscriptionId: String?, assetClass: AnalyticsAssetClass?, symbols: String?, side: OrderSide?, sentiment: AnalyticsSentiment?, status: AnalyticsTradeStatus?, pendingSettlement: Bool?, fields: String?, limit: Int?, cursor: String?, options: RequestOptions) async throws -> AnalyticsTradeList
+}
+
+extension AnalyticsResourceProtocol {
+    public func getBreakdown(groupBy: AnalyticsGroupBy, dateRange: DateRange? = nil, startDate: String? = nil, endDate: String? = nil, connectionAccountId: String? = nil, mode: TradingMode? = nil, strategyId: String? = nil, subscriptionId: String? = nil, assetClass: AnalyticsAssetClass? = nil, symbols: String? = nil, side: OrderSide? = nil, sentiment: AnalyticsSentiment? = nil, status: AnalyticsTradeStatus? = nil, pendingSettlement: Bool? = nil, options: RequestOptions? = nil) async throws -> AnalyticsBreakdown {
+        try await getBreakdown(groupBy: groupBy, dateRange: dateRange, startDate: startDate, endDate: endDate, connectionAccountId: connectionAccountId, mode: mode, strategyId: strategyId, subscriptionId: subscriptionId, assetClass: assetClass, symbols: symbols, side: side, sentiment: sentiment, status: status, pendingSettlement: pendingSettlement, options: options ?? RequestOptions())
+    }
+
+    public func getCalendar(interval: AnalyticsCalendarInterval? = nil, dateRange: DateRange? = nil, startDate: String? = nil, endDate: String? = nil, connectionAccountId: String? = nil, mode: TradingMode? = nil, strategyId: String? = nil, subscriptionId: String? = nil, assetClass: AnalyticsAssetClass? = nil, symbols: String? = nil, side: OrderSide? = nil, sentiment: AnalyticsSentiment? = nil, status: AnalyticsTradeStatus? = nil, pendingSettlement: Bool? = nil, options: RequestOptions? = nil) async throws -> AnalyticsCalendar {
+        try await getCalendar(interval: interval, dateRange: dateRange, startDate: startDate, endDate: endDate, connectionAccountId: connectionAccountId, mode: mode, strategyId: strategyId, subscriptionId: subscriptionId, assetClass: assetClass, symbols: symbols, side: side, sentiment: sentiment, status: status, pendingSettlement: pendingSettlement, options: options ?? RequestOptions())
+    }
+
+    public func getCumulativePnl(dateRange: DateRange? = nil, startDate: String? = nil, endDate: String? = nil, connectionAccountId: String? = nil, mode: TradingMode? = nil, strategyId: String? = nil, subscriptionId: String? = nil, assetClass: AnalyticsAssetClass? = nil, symbols: String? = nil, side: OrderSide? = nil, sentiment: AnalyticsSentiment? = nil, status: AnalyticsTradeStatus? = nil, pendingSettlement: Bool? = nil, options: RequestOptions? = nil) async throws -> AnalyticsCumulativePnl {
+        try await getCumulativePnl(dateRange: dateRange, startDate: startDate, endDate: endDate, connectionAccountId: connectionAccountId, mode: mode, strategyId: strategyId, subscriptionId: subscriptionId, assetClass: assetClass, symbols: symbols, side: side, sentiment: sentiment, status: status, pendingSettlement: pendingSettlement, options: options ?? RequestOptions())
+    }
+
+    public func getSummary(dateRange: DateRange? = nil, startDate: String? = nil, endDate: String? = nil, connectionAccountId: String? = nil, mode: TradingMode? = nil, strategyId: String? = nil, subscriptionId: String? = nil, assetClass: AnalyticsAssetClass? = nil, symbols: String? = nil, side: OrderSide? = nil, sentiment: AnalyticsSentiment? = nil, status: AnalyticsTradeStatus? = nil, pendingSettlement: Bool? = nil, options: RequestOptions? = nil) async throws -> AnalyticsSummary {
+        try await getSummary(dateRange: dateRange, startDate: startDate, endDate: endDate, connectionAccountId: connectionAccountId, mode: mode, strategyId: strategyId, subscriptionId: subscriptionId, assetClass: assetClass, symbols: symbols, side: side, sentiment: sentiment, status: status, pendingSettlement: pendingSettlement, options: options ?? RequestOptions())
+    }
+
+    public func getTrade(id: String, options: RequestOptions? = nil) async throws -> AnalyticsTrade {
+        try await getTrade(id: id, options: options ?? RequestOptions())
+    }
+
+    /// Get an analytics trade
+    public func getTrade(id: UUID, options: RequestOptions? = nil) async throws -> AnalyticsTrade {
+        return try await getTrade(id: id.uuidString, options: options)
+    }
+
+    public func listTrades(orderBy: AnalyticsListTradesOrderBy? = nil, dateRange: DateRange? = nil, startDate: String? = nil, endDate: String? = nil, connectionAccountId: String? = nil, mode: TradingMode? = nil, strategyId: String? = nil, subscriptionId: String? = nil, assetClass: AnalyticsAssetClass? = nil, symbols: String? = nil, side: OrderSide? = nil, sentiment: AnalyticsSentiment? = nil, status: AnalyticsTradeStatus? = nil, pendingSettlement: Bool? = nil, fields: String? = nil, limit: Int? = nil, cursor: String? = nil, options: RequestOptions? = nil) async throws -> AnalyticsTradeList {
+        try await listTrades(orderBy: orderBy, dateRange: dateRange, startDate: startDate, endDate: endDate, connectionAccountId: connectionAccountId, mode: mode, strategyId: strategyId, subscriptionId: subscriptionId, assetClass: assetClass, symbols: symbols, side: side, sentiment: sentiment, status: status, pendingSettlement: pendingSettlement, fields: fields, limit: limit, cursor: cursor, options: options ?? RequestOptions())
+    }
+
+    /// The items of every page of `listTrades`, in order: a page is requested when the loop reaches it.
+    public func listTradesAll(orderBy: AnalyticsListTradesOrderBy? = nil, dateRange: DateRange? = nil, startDate: String? = nil, endDate: String? = nil, connectionAccountId: String? = nil, mode: TradingMode? = nil, strategyId: String? = nil, subscriptionId: String? = nil, assetClass: AnalyticsAssetClass? = nil, symbols: String? = nil, side: OrderSide? = nil, sentiment: AnalyticsSentiment? = nil, status: AnalyticsTradeStatus? = nil, pendingSettlement: Bool? = nil, fields: String? = nil, limit: Int? = nil, options: RequestOptions? = nil) -> PagedItems<AnalyticsTrade> {
+        return PagedItems { cursor in
+            let page = try await self.listTrades(orderBy: orderBy, dateRange: dateRange, startDate: startDate, endDate: endDate, connectionAccountId: connectionAccountId, mode: mode, strategyId: strategyId, subscriptionId: subscriptionId, assetClass: assetClass, symbols: symbols, side: side, sentiment: sentiment, status: status, pendingSettlement: pendingSettlement, fields: fields, limit: limit, cursor: cursor, options: options)
+
+            // A page that answers the cursor it was asked with would be asked again for ever: the walk ends instead.
+            let next = page.pagination.hasMore ? page.pagination.nextCursor : nil
+
+            return (page.data, next == cursor ? nil : next)
+        }
     }
 }
 
@@ -545,6 +612,25 @@ extension ConnectionsResourceProtocol {
     }
 }
 
+/// The `Market` operations of the API (`client.market`).
+public protocol MarketResourceProtocol: Sendable {
+    /// Get the market calendar
+    func getCalendar(assetClass: MarketAssetClass, startDate: String?, endDate: String?, options: RequestOptions) async throws -> MarketCalendar
+
+    /// Get the market clock
+    func getClock(assetClass: MarketAssetClass, options: RequestOptions) async throws -> MarketClock
+}
+
+extension MarketResourceProtocol {
+    public func getCalendar(assetClass: MarketAssetClass, startDate: String? = nil, endDate: String? = nil, options: RequestOptions? = nil) async throws -> MarketCalendar {
+        try await getCalendar(assetClass: assetClass, startDate: startDate, endDate: endDate, options: options ?? RequestOptions())
+    }
+
+    public func getClock(assetClass: MarketAssetClass, options: RequestOptions? = nil) async throws -> MarketClock {
+        try await getClock(assetClass: assetClass, options: options ?? RequestOptions())
+    }
+}
+
 /// The `Options` operations of the API (`client.options`).
 public protocol OptionsResourceProtocol: Sendable {
     /// List the option expirations of an underlying
@@ -893,6 +979,49 @@ extension SignalsResourceProtocol {
 
     public func previewSubmit(body: SubmitSignalInput, options: RequestOptions? = nil) async throws -> SignalDryRun {
         try await previewSubmit(body: body, options: options ?? RequestOptions())
+    }
+}
+
+/// The `Stocks` operations of the API (`client.stocks`).
+public protocol StocksResourceProtocol: Sendable {
+    /// List stock dividends
+    func listDividends(symbol: String?, startDate: String?, endDate: String?, limit: Int?, cursor: String?, options: RequestOptions) async throws -> StockDividendList
+
+    /// List stock splits
+    func listSplits(symbol: String?, startDate: String?, endDate: String?, limit: Int?, cursor: String?, options: RequestOptions) async throws -> StockSplitList
+}
+
+extension StocksResourceProtocol {
+    public func listDividends(symbol: String? = nil, startDate: String? = nil, endDate: String? = nil, limit: Int? = nil, cursor: String? = nil, options: RequestOptions? = nil) async throws -> StockDividendList {
+        try await listDividends(symbol: symbol, startDate: startDate, endDate: endDate, limit: limit, cursor: cursor, options: options ?? RequestOptions())
+    }
+
+    /// The items of every page of `listDividends`, in order: a page is requested when the loop reaches it.
+    public func listDividendsAll(symbol: String? = nil, startDate: String? = nil, endDate: String? = nil, limit: Int? = nil, options: RequestOptions? = nil) -> PagedItems<StockDividend> {
+        return PagedItems { cursor in
+            let page = try await self.listDividends(symbol: symbol, startDate: startDate, endDate: endDate, limit: limit, cursor: cursor, options: options)
+
+            // A page that answers the cursor it was asked with would be asked again for ever: the walk ends instead.
+            let next = page.pagination.hasMore ? page.pagination.nextCursor : nil
+
+            return (page.data, next == cursor ? nil : next)
+        }
+    }
+
+    public func listSplits(symbol: String? = nil, startDate: String? = nil, endDate: String? = nil, limit: Int? = nil, cursor: String? = nil, options: RequestOptions? = nil) async throws -> StockSplitList {
+        try await listSplits(symbol: symbol, startDate: startDate, endDate: endDate, limit: limit, cursor: cursor, options: options ?? RequestOptions())
+    }
+
+    /// The items of every page of `listSplits`, in order: a page is requested when the loop reaches it.
+    public func listSplitsAll(symbol: String? = nil, startDate: String? = nil, endDate: String? = nil, limit: Int? = nil, options: RequestOptions? = nil) -> PagedItems<StockSplit> {
+        return PagedItems { cursor in
+            let page = try await self.listSplits(symbol: symbol, startDate: startDate, endDate: endDate, limit: limit, cursor: cursor, options: options)
+
+            // A page that answers the cursor it was asked with would be asked again for ever: the walk ends instead.
+            let next = page.pagination.hasMore ? page.pagination.nextCursor : nil
+
+            return (page.data, next == cursor ? nil : next)
+        }
     }
 }
 
@@ -1632,6 +1761,15 @@ extension TradesResourceProtocol {
     }
 }
 
+/// A value of a filter of `analytics.listTrades`.
+public enum AnalyticsListTradesOrderBy: String, Sendable, CaseIterable {
+    case `newest` = "newest"
+    case `oldest` = "oldest"
+    case `highestPnl` = "highest_pnl"
+    case `lowestPnl` = "lowest_pnl"
+    case `symbol` = "symbol"
+}
+
 /// A value of a filter of `bars.listMarketData`.
 public enum BarsListMarketDataSource: String, Sendable, CaseIterable {
     case `massive` = "massive"
@@ -1644,15 +1782,18 @@ public enum BarsListMarketDataSource: String, Sendable, CaseIterable {
 /// token, adds an `Idempotency-Key` to every write, and never retries: a failed call throws a `TradersPostError` that says what the API answered, and `retryable` is only advice.
 public final class TradersPostClient: TradersPostClientProtocol {
     private let accountResource: AccountResource
+    private let analyticsResource: AnalyticsResource
     private let barsResource: BarsResource
     private let brokersResource: BrokersResource
     private let connectionAccountsResource: ConnectionAccountsResource
     private let connectionsResource: ConnectionsResource
+    private let marketResource: MarketResource
     private let optionsResource: OptionsResource
     private let ordersResource: OrdersResource
     private let positionsResource: PositionsResource
     private let quotesResource: QuotesResource
     private let signalsResource: SignalsResource
+    private let stocksResource: StocksResource
     private let strategiesResource: StrategiesResource
     private let streamingResource: StreamingResource
     private let subscriptionsResource: SubscriptionsResource
@@ -1660,15 +1801,18 @@ public final class TradersPostClient: TradersPostClientProtocol {
     private let tradesResource: TradesResource
 
     public var account: any AccountResourceProtocol { accountResource }
+    public var analytics: any AnalyticsResourceProtocol { analyticsResource }
     public var bars: any BarsResourceProtocol { barsResource }
     public var brokers: any BrokersResourceProtocol { brokersResource }
     public var connectionAccounts: any ConnectionAccountsResourceProtocol { connectionAccountsResource }
     public var connections: any ConnectionsResourceProtocol { connectionsResource }
+    public var market: any MarketResourceProtocol { marketResource }
     public var options: any OptionsResourceProtocol { optionsResource }
     public var orders: any OrdersResourceProtocol { ordersResource }
     public var positions: any PositionsResourceProtocol { positionsResource }
     public var quotes: any QuotesResourceProtocol { quotesResource }
     public var signals: any SignalsResourceProtocol { signalsResource }
+    public var stocks: any StocksResourceProtocol { stocksResource }
     public var strategies: any StrategiesResourceProtocol { strategiesResource }
     public var streaming: any StreamingResourceProtocol { streamingResource }
     public var subscriptions: any SubscriptionsResourceProtocol { subscriptionsResource }
@@ -1714,15 +1858,18 @@ public final class TradersPostClient: TradersPostClientProtocol {
         self.trustedCertificates = trustedCertificates
         self.streamGateway = try StreamGateway.resolve(gatewayURL)
         self.accountResource = AccountResource(transport: transport)
+        self.analyticsResource = AnalyticsResource(transport: transport)
         self.barsResource = BarsResource(transport: transport)
         self.brokersResource = BrokersResource(transport: transport)
         self.connectionAccountsResource = ConnectionAccountsResource(transport: transport)
         self.connectionsResource = ConnectionsResource(transport: transport)
+        self.marketResource = MarketResource(transport: transport)
         self.optionsResource = OptionsResource(transport: transport)
         self.ordersResource = OrdersResource(transport: transport)
         self.positionsResource = PositionsResource(transport: transport)
         self.quotesResource = QuotesResource(transport: transport)
         self.signalsResource = SignalsResource(transport: transport)
+        self.stocksResource = StocksResource(transport: transport)
         self.strategiesResource = StrategiesResource(transport: transport)
         self.streamingResource = StreamingResource(transport: transport)
         self.subscriptionsResource = SubscriptionsResource(transport: transport)
@@ -1736,6 +1883,41 @@ public final class TradersPostClient: TradersPostClientProtocol {
         /// Get the account
         public func get(options: RequestOptions) async throws -> AccountDetails {
             try await transport.send(options: options) { try await AccountAPI.getAccount(apiConfiguration: transport.configuration) }
+        }
+    }
+
+    public struct AnalyticsResource: AnalyticsResourceProtocol {
+        let transport: Transport
+
+        /// Get the analytics breakdown
+        public func getBreakdown(groupBy: AnalyticsGroupBy, dateRange: DateRange? = nil, startDate: String? = nil, endDate: String? = nil, connectionAccountId: String? = nil, mode: TradingMode? = nil, strategyId: String? = nil, subscriptionId: String? = nil, assetClass: AnalyticsAssetClass? = nil, symbols: String? = nil, side: OrderSide? = nil, sentiment: AnalyticsSentiment? = nil, status: AnalyticsTradeStatus? = nil, pendingSettlement: Bool? = nil, options: RequestOptions) async throws -> AnalyticsBreakdown {
+            try await transport.send(options: options) { try await AnalyticsAPI.getAnalyticsBreakdown(groupBy: groupBy, dateRange: dateRange, startDate: startDate, endDate: endDate, connectionAccountId: connectionAccountId, mode: mode, strategyId: strategyId, subscriptionId: subscriptionId, assetClass: assetClass, symbols: symbols, side: side, sentiment: sentiment, status: status, pendingSettlement: pendingSettlement, apiConfiguration: transport.configuration) }
+        }
+
+        /// Get the analytics calendar
+        public func getCalendar(interval: AnalyticsCalendarInterval? = nil, dateRange: DateRange? = nil, startDate: String? = nil, endDate: String? = nil, connectionAccountId: String? = nil, mode: TradingMode? = nil, strategyId: String? = nil, subscriptionId: String? = nil, assetClass: AnalyticsAssetClass? = nil, symbols: String? = nil, side: OrderSide? = nil, sentiment: AnalyticsSentiment? = nil, status: AnalyticsTradeStatus? = nil, pendingSettlement: Bool? = nil, options: RequestOptions) async throws -> AnalyticsCalendar {
+            try await transport.send(options: options) { try await AnalyticsAPI.getAnalyticsCalendar(interval: interval, dateRange: dateRange, startDate: startDate, endDate: endDate, connectionAccountId: connectionAccountId, mode: mode, strategyId: strategyId, subscriptionId: subscriptionId, assetClass: assetClass, symbols: symbols, side: side, sentiment: sentiment, status: status, pendingSettlement: pendingSettlement, apiConfiguration: transport.configuration) }
+        }
+
+        /// Get the cumulative P&L
+        public func getCumulativePnl(dateRange: DateRange? = nil, startDate: String? = nil, endDate: String? = nil, connectionAccountId: String? = nil, mode: TradingMode? = nil, strategyId: String? = nil, subscriptionId: String? = nil, assetClass: AnalyticsAssetClass? = nil, symbols: String? = nil, side: OrderSide? = nil, sentiment: AnalyticsSentiment? = nil, status: AnalyticsTradeStatus? = nil, pendingSettlement: Bool? = nil, options: RequestOptions) async throws -> AnalyticsCumulativePnl {
+            try await transport.send(options: options) { try await AnalyticsAPI.getAnalyticsCumulativePnl(dateRange: dateRange, startDate: startDate, endDate: endDate, connectionAccountId: connectionAccountId, mode: mode, strategyId: strategyId, subscriptionId: subscriptionId, assetClass: assetClass, symbols: symbols, side: side, sentiment: sentiment, status: status, pendingSettlement: pendingSettlement, apiConfiguration: transport.configuration) }
+        }
+
+        /// Get the analytics summary
+        public func getSummary(dateRange: DateRange? = nil, startDate: String? = nil, endDate: String? = nil, connectionAccountId: String? = nil, mode: TradingMode? = nil, strategyId: String? = nil, subscriptionId: String? = nil, assetClass: AnalyticsAssetClass? = nil, symbols: String? = nil, side: OrderSide? = nil, sentiment: AnalyticsSentiment? = nil, status: AnalyticsTradeStatus? = nil, pendingSettlement: Bool? = nil, options: RequestOptions) async throws -> AnalyticsSummary {
+            try await transport.send(options: options) { try await AnalyticsAPI.getAnalyticsSummary(dateRange: dateRange, startDate: startDate, endDate: endDate, connectionAccountId: connectionAccountId, mode: mode, strategyId: strategyId, subscriptionId: subscriptionId, assetClass: assetClass, symbols: symbols, side: side, sentiment: sentiment, status: status, pendingSettlement: pendingSettlement, apiConfiguration: transport.configuration) }
+        }
+
+        /// Get an analytics trade
+        public func getTrade(id: String, options: RequestOptions) async throws -> AnalyticsTrade {
+            try Transport.pathID(id, "id")
+            return try await transport.send(options: options) { try await AnalyticsAPI.getAnalyticsTrade(id: id, apiConfiguration: transport.configuration) }
+        }
+
+        /// List analytics trades
+        public func listTrades(orderBy: AnalyticsListTradesOrderBy? = nil, dateRange: DateRange? = nil, startDate: String? = nil, endDate: String? = nil, connectionAccountId: String? = nil, mode: TradingMode? = nil, strategyId: String? = nil, subscriptionId: String? = nil, assetClass: AnalyticsAssetClass? = nil, symbols: String? = nil, side: OrderSide? = nil, sentiment: AnalyticsSentiment? = nil, status: AnalyticsTradeStatus? = nil, pendingSettlement: Bool? = nil, fields: String? = nil, limit: Int? = nil, cursor: String? = nil, options: RequestOptions) async throws -> AnalyticsTradeList {
+            try await transport.send(options: options) { try await AnalyticsAPI.listAnalyticsTrades(orderBy: orderBy.flatMap { AnalyticsAPI.OrderBy_listAnalyticsTrades(rawValue: $0.rawValue) }, dateRange: dateRange, startDate: startDate, endDate: endDate, connectionAccountId: connectionAccountId, mode: mode, strategyId: strategyId, subscriptionId: subscriptionId, assetClass: assetClass, symbols: symbols, side: side, sentiment: sentiment, status: status, pendingSettlement: pendingSettlement, fields: fields, limit: limit, cursor: cursor, apiConfiguration: transport.configuration) }
         }
     }
 
@@ -2177,6 +2359,20 @@ public final class TradersPostClient: TradersPostClientProtocol {
         }
     }
 
+    public struct MarketResource: MarketResourceProtocol {
+        let transport: Transport
+
+        /// Get the market calendar
+        public func getCalendar(assetClass: MarketAssetClass, startDate: String? = nil, endDate: String? = nil, options: RequestOptions) async throws -> MarketCalendar {
+            try await transport.send(options: options) { try await MarketAPI.getMarketCalendar(assetClass: assetClass, startDate: startDate, endDate: endDate, apiConfiguration: transport.configuration) }
+        }
+
+        /// Get the market clock
+        public func getClock(assetClass: MarketAssetClass, options: RequestOptions) async throws -> MarketClock {
+            try await transport.send(options: options) { try await MarketAPI.getMarketClock(assetClass: assetClass, apiConfiguration: transport.configuration) }
+        }
+    }
+
     public struct OptionsResource: OptionsResourceProtocol {
         let transport: Transport
 
@@ -2411,6 +2607,20 @@ public final class TradersPostClient: TradersPostClientProtocol {
                 throw TradersPostError.unexpected("submitSignal answered a write for a dry run.")
             }
             return previewed.preview
+        }
+    }
+
+    public struct StocksResource: StocksResourceProtocol {
+        let transport: Transport
+
+        /// List stock dividends
+        public func listDividends(symbol: String? = nil, startDate: String? = nil, endDate: String? = nil, limit: Int? = nil, cursor: String? = nil, options: RequestOptions) async throws -> StockDividendList {
+            try await transport.send(options: options) { try await StocksAPI.listStockDividends(symbol: symbol, startDate: startDate, endDate: endDate, limit: limit, cursor: cursor, apiConfiguration: transport.configuration) }
+        }
+
+        /// List stock splits
+        public func listSplits(symbol: String? = nil, startDate: String? = nil, endDate: String? = nil, limit: Int? = nil, cursor: String? = nil, options: RequestOptions) async throws -> StockSplitList {
+            try await transport.send(options: options) { try await StocksAPI.listStockSplits(symbol: symbol, startDate: startDate, endDate: endDate, limit: limit, cursor: cursor, apiConfiguration: transport.configuration) }
         }
     }
 

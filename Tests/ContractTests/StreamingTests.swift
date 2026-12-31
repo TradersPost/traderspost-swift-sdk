@@ -411,10 +411,10 @@ private func hello(expiresIn: TimeInterval = 900) -> String {
     return #"{"type":"hello","ts":"\#(formatter.string(from: start))","protocol":"traderspost.stream.v1","session_id":"ses_1","expires_at":"\#(formatter.string(from: start.addingTimeInterval(expiresIn)))","heartbeat_interval_ms":25000,"limits":{"max_subscriptions":25,"max_symbols":100,"max_message_bytes":16384},"accounts":[],"sources":[]}"#
 }
 
-private let quote = #"{"type":"quote","ts":"2026-01-02T15:04:07Z","subscriptions":["s1"],"source":{"connection_account_id":"5d1a7c93-0b8e-4a26-b7f4-6e3c9d02a148","mode":"paper","broker_slug":"alpaca","platform_broker_slug":"alpaca"},"data":{"symbol":"AAPL","asset_class":"us_equity","bid":"189.10","ask":"189.12","last":"189.11","mark":null,"quoted_at":"2026-01-02T15:04:07Z","status":"realtime","source":null}}"#
+private let quote = #"{"type":"quote","ts":"2026-01-02T15:04:07Z","subscriptions":["s1"],"context":{"connection_account_id":"5d1a7c93-0b8e-4a26-b7f4-6e3c9d02a148","mode":"paper","broker_slug":"alpaca","platform_broker_slug":"alpaca"},"channel":"quotes","event":null,"occurred_at":"2026-01-02T15:04:07Z","data":{"quote":{"symbol":"AAPL","asset_class":"us_equity","bid":"189.10","ask":"189.12","last":"189.11","mark":null,"quoted_at":"2026-01-02T15:04:07Z","status":"realtime","source":null}}}"#
 
 private func bar(_ time: String, close: String, closed: Bool, timeframe: String = "1m", session: String = "regular") -> String {
-    #"{"type":"bar","ts":"2026-01-02T15:04:07Z","subscriptions":["s1"],"source":{"source":"massive"},"data":{"symbol":"AAPL","timeframe":"\#(timeframe)","session":"\#(session)","time":"\#(time)","open":"189.10","high":"189.40","low":"189.00","close":"\#(close)","volume":null,"closed":\#(closed)}}"#
+    #"{"type":"bar","ts":"2026-01-02T15:04:07Z","subscriptions":["s1"],"context":{"source":"massive"},"channel":"bars","event":null,"occurred_at":null,"data":{"bar":{"symbol":"AAPL","timeframe":"\#(timeframe)","session":"\#(session)","time":"\#(time)","open":"189.10","high":"189.40","low":"189.00","close":"\#(close)","volume":null,"closed":\#(closed)}}}"#
 }
 
 final class StreamingTests: XCTestCase {
@@ -537,14 +537,14 @@ final class StreamingTests: XCTestCase {
         connection.push(#"{"type":"quote","ts":"nonsense"}"#)
         connection.push("not json")
         connection.push(#"{"type":"pong","id":"p"}"#)
-        connection.push(#"{"type":"account.status","ts":"2026-01-02T15:04:07Z","connection_account_id":"c1","mode":"live","broker_slug":"topstep","platform_broker_slug":"projectx","channel":"quotes","state":"brand_new_state"}"#)
+        connection.push(#"{"type":"status","ts":"2026-01-02T15:04:07Z","subscriptions":["s1"],"context":{"connection_account_id":"c1","mode":"live","broker_slug":"topstep","platform_broker_slug":"projectx"},"channel":"quotes","event":null,"occurred_at":"2026-01-02T15:04:06Z","data":{"status":{"state":"brand_new_state","reason":null,"since":"2026-01-02T15:04:06Z"}}}"#)
 
         _ = try await nextEvent(&iterator)
 
         guard case .message(.quote(let q)) = try await nextEvent(&iterator) else { return XCTFail("expected a quote") }
         XCTAssertEqual(q.quote.symbol, "AAPL")
         XCTAssertEqual(q.quote.last, "189.11")
-        XCTAssertEqual(q.source.platformBrokerSlug, "alpaca")
+        XCTAssertEqual(q.context.platformBrokerSlug, "alpaca")
 
         guard case .message(.unknown(let future)) = try await nextEvent(&iterator) else { return XCTFail("expected unknown") }
         XCTAssertEqual(future.type, "from_the_future")
@@ -558,9 +558,9 @@ final class StreamingTests: XCTestCase {
         XCTAssertEqual(notJSON.raw, .string("not json"))
 
         // The pong is liveness and not delivered: the next event is the status, whose state is kept as it came.
-        guard case .message(.accountStatus(let status)) = try await nextEvent(&iterator) else { return XCTFail("expected a status") }
+        guard case .message(.status(let status)) = try await nextEvent(&iterator) else { return XCTFail("expected a status") }
         XCTAssertEqual(status.state, .unrecognized("brand_new_state"))
-        XCTAssertEqual(status.account?.platformBrokerSlug, "projectx")
+        XCTAssertEqual(status.context.platformBrokerSlug, "projectx")
 
         await stream.close()
     }
@@ -614,9 +614,9 @@ final class StreamingTests: XCTestCase {
         XCTAssertEqual(update.timeframe, .unrecognized("2h"))
         XCTAssertEqual(update.session, .unrecognized("overnight"))
         XCTAssertFalse(update.closed)
-        XCTAssertEqual(update.source.source, "massive")
+        XCTAssertEqual(update.context.source, "massive")
 
-        for text in [#"{"type":"bar"}"#, #"{"type":"bar","ts":"2026-01-02T15:04:07Z","source":{},"data":{"symbol":"AAPL"}}"#] {
+        for text in [#"{"type":"bar"}"#, #"{"type":"bar","ts":"2026-01-02T15:04:07Z","context":{},"channel":"bars","data":{"bar":{"symbol":"AAPL"}}}"#] {
             guard case .unknown(let broken) = StreamMessage.decode(text) else { return XCTFail("\(text) was read") }
             XCTAssertEqual(broken.type, "bar")
         }
@@ -1020,7 +1020,7 @@ final class StreamingTests: XCTestCase {
         XCTAssertNil(command["accounts"], "accounts all is the default")
 
         guard case .message(.quote(let q)) = try await nextEvent(&iterator) else { return XCTFail("expected a quote") }
-        XCTAssertEqual(q.source.connectionAccountId, paperAccountId)
+        XCTAssertEqual(q.context.connectionAccountId, paperAccountId)
         XCTAssertEqual(q.quote.symbol, "AAPL")
 
         XCTAssertEqual(transport.connects.map(\.url.absoluteString), ["wss://stream.test/stream/market"])
@@ -1049,8 +1049,8 @@ final class StreamingTests: XCTestCase {
         XCTAssertEqual(command["sources"] as? [String], ["massive"])
 
         guard case .message(.quote(let q)) = try await nextEvent(&iterator) else { return XCTFail("expected a quote") }
-        XCTAssertEqual(q.source.source, "massive")
-        XCTAssertNil(q.source.connectionAccountId)
+        XCTAssertEqual(q.context.source, "massive")
+        XCTAssertNil(q.context.connectionAccountId)
 
         await stream.close()
     }
@@ -2310,7 +2310,7 @@ final class StreamingTests: XCTestCase {
         let gone = removed.map { #"{"connection_account_id":"\#($0)","mode":"\#(mode)","reason":"disconnected"}"# }.joined(separator: ",")
         let came = added.map { account($0) }.joined(separator: ",")
 
-        return #"{"type":"access.changed","ts":"2026-01-02T15:04:07Z","added":[\#(came)],"removed":[\#(gone)],"grant_version":2}"#
+        return #"{"type":"access.changed","ts":"2026-01-02T15:04:07Z","subscriptions":[],"context":null,"channel":null,"event":null,"occurred_at":null,"data":{"access":{"added":[\#(came)],"removed":[\#(gone)],"grant_version":2}}}"#
     }
 
     /// A market stream of `subscriptions` on two connections, the first after a `hello` with `accounts` and every `subscribe` answered.
@@ -2832,8 +2832,8 @@ final class StreamingTests: XCTestCase {
 
             // What the facts leave out: the account an order or a position is of.
             if case let .order(update) = message {
-                XCTAssertEqual(update.account.mode, .paper, frame.name)
-                XCTAssertEqual(update.account.brokerSlug, "alpaca", frame.name)
+                XCTAssertEqual(update.context.mode, .paper, frame.name)
+                XCTAssertEqual(update.context.brokerSlug, "alpaca", frame.name)
             }
         }
     }
@@ -2859,23 +2859,190 @@ final class StreamingTests: XCTestCase {
 
     func testOrdersPositionsAndSnapshotsDecodeWithTheModelsOfTheRestAPI() throws {
         let order = #"{"id":"o1","symbol":"AAPL","asset_class":"us_equity","side":"buy","instruction":"buy","type":"limit","status":"new","quantity":"10","filled_quantity":"0","notional":null,"estimated_quantity":null,"limit_price":"190","stop_price":null,"trail_type":null,"trail_price":null,"trail_percent":null,"time_in_force":"day","good_until_date":null,"extended_hours":false,"client_order_id":null,"order_class":"simple","option_type":null,"expiration_date":null,"average_fill_price":null,"fees":null,"fee_currency":null,"reject_reason":null,"parent_order_id":null,"replaces":null,"replaced_by":null,"created_at":"2026-01-02T15:04:07Z","submitted_at":null,"filled_at":null,"expired_at":null,"canceled_at":null,"failed_at":null,"replaced_at":null,"legs":[]}"#
-        let account = #""connection_account_id":"c1","mode":"paper","broker_slug":"alpaca","platform_broker_slug":"alpaca""#
+        let context = #""context":{"connection_account_id":"c1","mode":"paper","broker_slug":"alpaca","platform_broker_slug":"alpaca"}"#
 
-        let update = StreamMessage.decode(#"{"type":"order","ts":"2026-01-02T15:04:07Z","subscriptions":["s2"],\#(account),"stream":"orders","seq":4,"event":"partially_filled","data":\#(order),"fill":{"quantity":"3","price":"190"}}"#)
+        let update = StreamMessage.decode(#"{"type":"order","ts":"2026-01-02T15:04:07Z","subscriptions":["s2"],\#(context),"channel":"orders","event":"partially_filled","occurred_at":"2026-01-02T15:04:06Z","seq":4,"data":{"order":\#(order),"fill":{"quantity":"3","price":"190"}}}"#)
         guard case .order(let o) = update else { return XCTFail("expected an order, got \(update)") }
         XCTAssertEqual(o.seq, 4)
         XCTAssertEqual(o.event, .partiallyFilled)
         XCTAssertEqual(o.order.limitPrice, "190")
         XCTAssertEqual(o.fill?.quantity, "3")
+        XCTAssertEqual(o.subscriptions, ["s2"])
+        XCTAssertEqual(o.context.connectionAccountId, "c1")
+        XCTAssertNil(o.context.accountId)
+        XCTAssertEqual(o.channel, .orders)
+        XCTAssertEqual(o.occurredAt, start)
 
-        let position = StreamMessage.decode(#"{"type":"position","ts":"2026-01-02T15:04:07Z","subscriptions":["s2"],\#(account),"stream":"positions","seq":5,"data":{"symbol":"AAPL","side":"short","quantity":"-5","closed":false}}"#)
+        let unfilled = StreamMessage.decode(#"{"type":"order","ts":"2026-01-02T15:04:07Z","subscriptions":["s2"],\#(context),"channel":"orders","event":"updated","occurred_at":null,"seq":5,"data":{"order":\#(order),"fill":null}}"#)
+        guard case .order(let u) = unfilled else { return XCTFail("expected an order, got \(unfilled)") }
+        XCTAssertEqual(u.order.id, "o1")
+        XCTAssertNil(u.fill)
+        XCTAssertNil(u.occurredAt)
+
+        let position = StreamMessage.decode(#"{"type":"position","ts":"2026-01-02T15:04:07Z","subscriptions":["s2"],\#(context),"channel":"positions","event":null,"occurred_at":null,"seq":5,"data":{"position":{"symbol":"AAPL","side":"short","quantity":"-5","closed":false}}}"#)
         guard case .position(let p) = position else { return XCTFail("expected a position, got \(position)") }
         XCTAssertEqual(p.change.quantity, "-5")
+        XCTAssertEqual(p.context.brokerSlug, "alpaca")
+        XCTAssertEqual(p.channel, .positions)
+        XCTAssertNil(p.event)
+        XCTAssertNil(p.occurredAt)
 
-        let snapshot = StreamMessage.decode(#"{"type":"snapshot","ts":"2026-01-02T15:04:07Z","subscription_id":"sub_1",\#(account),"stream":"orders","seq":1,"as_of":"2026-01-02T15:04:07Z","reason":"subscribe","part":1,"parts":2,"data":[\#(order)]}"#)
+        let snapshot = StreamMessage.decode(#"{"type":"snapshot","ts":"2026-01-02T15:04:07Z","subscriptions":["sub_1"],\#(context),"channel":"orders","event":null,"occurred_at":null,"seq":1,"as_of":"2026-01-02T15:04:07Z","reason":"subscribe","part":1,"parts":2,"data":{"orders":[\#(order)]}}"#)
         guard case .snapshot(let s) = snapshot, case .orders(let orders) = s.items else { return XCTFail("expected a snapshot, got \(snapshot)") }
         XCTAssertEqual(s.parts, 2)
         XCTAssertEqual(orders.count, 1)
+        XCTAssertEqual(s.subscriptions, ["sub_1"])
+        XCTAssertEqual(s.context.connectionAccountId, "c1")
+        XCTAssertEqual(s.channel, .orders)
+        XCTAssertNil(s.event)
+        XCTAssertNil(s.occurredAt)
+
+        guard case .quote(let q) = StreamMessage.decode(quote) else { return XCTFail("expected a quote") }
+        XCTAssertEqual(q.channel, .quotes)
+        XCTAssertNil(q.event)
+        XCTAssertEqual(q.occurredAt, q.quote.quotedAt)
+
+        guard case .bar(let b) = StreamMessage.decode(bar("2026-01-02T15:04:00Z", close: "189.20", closed: false)) else { return XCTFail("expected a bar") }
+        XCTAssertEqual(b.channel, .bars)
+        XCTAssertNil(b.event)
+        XCTAssertNil(b.occurredAt)
+    }
+
+    private func status(_ context: String, channel: String, state: String, reason: String?) -> String {
+        let why = reason.map { #""\#($0)""# } ?? "null"
+
+        return #"{"type":"status","ts":"2026-01-02T15:04:07Z","subscriptions":["s1","s2"],"context":\#(context),"channel":"\#(channel)","event":null,"occurred_at":"2026-01-02T15:04:06Z","data":{"status":{"state":"\#(state)","reason":\#(why),"since":"2026-01-02T15:04:06Z"}}}"#
+    }
+
+    func testAStatusSaysWhoseStreamItIs() throws {
+        func read(_ text: String) throws -> StreamStatus {
+            guard case .status(let status) = StreamMessage.decode(text) else { return try XCTUnwrap(nil, "expected a status, got \(text)") }
+
+            return status
+        }
+
+        let events = try read(status(#"{"account_id":"a1"}"#, channel: "trades", state: "reconnecting", reason: "upstream"))
+        XCTAssertEqual(events.context.accountId, "a1")
+        XCTAssertNil(events.context.connectionAccountId)
+        XCTAssertEqual(events.channel, .trades)
+        XCTAssertEqual(events.state, .reconnecting)
+        XCTAssertEqual(events.reason, .upstream)
+        XCTAssertEqual(events.subscriptions, ["s1", "s2"])
+        XCTAssertNil(events.event)
+        XCTAssertEqual(events.since, start)
+        XCTAssertEqual(events.occurredAt, events.since)
+
+        let feed = try read(status(#"{"source":"massive"}"#, channel: "quotes", state: "open", reason: nil))
+        XCTAssertEqual(feed.context.source, "massive")
+        XCTAssertNil(feed.reason)
+
+        let account = try read(status(#"{"connection_account_id":"c1","mode":"live","broker_slug":"topstep","platform_broker_slug":"projectx"}"#, channel: "orders", state: "closed", reason: "auth_failed"))
+        XCTAssertEqual(account.context.connectionAccountId, "c1")
+        XCTAssertEqual(account.reason, .authFailed)
+    }
+
+    func testAnAccessChangeIsAboutTheWholeConnectionAndReachesTheReader() async throws {
+        let connection = FakeConnection()
+        let stream = stream(FakeTransport([.connection(connection)]))
+        var iterator = stream.makeAsyncIterator()
+
+        connection.push(hello())
+        connection.push(accessChanged(removed: ["c1"], added: ["c2"]))
+        _ = try await nextEvent(&iterator)
+
+        guard case .message(.accessChanged(let change)) = try await nextEvent(&iterator) else { return XCTFail("expected an access change") }
+        XCTAssertEqual(change.subscriptions, [])
+        XCTAssertNil(change.context)
+        XCTAssertNil(change.channel)
+        XCTAssertNil(change.event)
+        XCTAssertNil(change.occurredAt)
+        XCTAssertEqual(change.removed.map(\.connectionAccountId), ["c1"])
+        XCTAssertEqual(change.added.map(\.connectionAccountId), ["c2"])
+        XCTAssertEqual(change.grantVersion, 2)
+
+        await stream.close()
+    }
+
+    func testAnEventOfAnUnknownTypeKeepsItsEnvelope() throws {
+        let text = #"{"type":"margin","ts":"2026-01-02T15:04:07Z","subscriptions":["s1"],"context":{"connection_account_id":"c1","added_later":1},"channel":"margins","event":"called","occurred_at":"2026-01-02T15:04:06Z","data":{"margin":{"ratio":"0.4"}}}"#
+        guard case .unknown(let unknown) = StreamMessage.decode(text) else { return XCTFail("expected unknown") }
+
+        XCTAssertEqual(unknown.type, "margin")
+        XCTAssertEqual(unknown.ts, start.addingTimeInterval(1))
+        XCTAssertEqual(unknown.subscriptions, ["s1"])
+        XCTAssertEqual(unknown.context?.connectionAccountId, "c1")
+        XCTAssertEqual(unknown.channel?.rawValue, "margins")
+        XCTAssertEqual(unknown.event, "called")
+        XCTAssertEqual(unknown.occurredAt, start)
+        XCTAssertEqual(unknown.data, ["margin": ["ratio": "0.4"]])
+        XCTAssertNil(unknown.problem)
+        XCTAssertEqual(try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(StreamMessage.unknown(unknown))), unknown.raw)
+
+        // What is not an event has none of it.
+        guard case .unknown(let bare) = StreamMessage.decode(#"{"type":"future.thing","context":null,"data":null}"#) else { return XCTFail("expected unknown") }
+        XCTAssertNil(bare.ts)
+        XCTAssertNil(bare.subscriptions)
+        XCTAssertNil(bare.context)
+        XCTAssertNil(bare.channel)
+        XCTAssertNil(bare.event)
+        XCTAssertNil(bare.occurredAt)
+        XCTAssertNil(bare.data)
+    }
+
+    func testUnknownValuesAndFieldsNeverMakeAKnownEventUnknown() throws {
+        let texts = try sharedFrames().map(\.text) + [tradeEvent, signalEvent, accessChanged(removed: ["c1"], added: ["c2"])]
+
+        for text in texts {
+            var frame = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+            guard let type = frame["type"] as? String, var data = frame["data"] as? [String: Any] else { continue }
+
+            frame["added_later"] = [1]
+
+            if var context = frame["context"] as? [String: Any] {
+                context["added_later"] = ["a": 1]
+                context["mode"] = "simulated"
+                frame["context"] = context
+            }
+
+            // A snapshot's channel names the list of its data.
+            if frame["channel"] is String, type != "snapshot" { frame["channel"] = "added_channel" }
+
+            if type == "order" { frame["event"] = "paused" }
+
+            for (name, member) in data {
+                if var fields = member as? [String: Any] {
+                    fields["added_later"] = [1]
+                    if name == "order" { fields["status"] = "on_hold" }
+                    if name == "status" { fields["state"] = "sleeping"; fields["reason"] = "maintenance" }
+                    data[name] = fields
+                }
+            }
+
+            data["added_later"] = ["a": 1]
+            frame["data"] = data
+
+            let message = StreamMessage.decode(String(decoding: try JSONSerialization.data(withJSONObject: frame), as: UTF8.self))
+
+            switch message {
+            case let .unknown(unknown):
+                XCTFail("\(type) is unknown: \(unknown.problem ?? "")")
+            case let .order(update):
+                XCTAssertEqual(update.event, .unrecognized("paused"))
+                XCTAssertEqual(update.order.status.rawValue, "on_hold")
+                XCTAssertEqual(update.channel.rawValue, "added_channel")
+                XCTAssertEqual(update.context.mode?.rawValue, "simulated")
+            case let .status(status):
+                XCTAssertEqual(status.state, .unrecognized("sleeping"))
+                XCTAssertEqual(status.reason, .unrecognized("maintenance"))
+            default:
+                break
+            }
+        }
+
+        let futures = #"{"type":"snapshot","ts":"2026-01-02T15:04:07Z","subscriptions":["s1"],"context":{"connection_account_id":"c1"},"channel":"futures","event":null,"occurred_at":null,"seq":1,"as_of":"2026-01-02T15:04:07Z","reason":"added_reason","part":1,"parts":1,"data":{"futures":[{"a":1}]}}"#
+        guard case .snapshot(let snapshot) = StreamMessage.decode(futures) else { return XCTFail("expected a snapshot") }
+        XCTAssertEqual(snapshot.reason, .unrecognized("added_reason"))
+        XCTAssertEqual(snapshot.items, .unrecognized(["futures": [["a": 1]]]))
     }
 
     // MARK: refused subscriptions
@@ -2977,34 +3144,43 @@ final class StreamingTests: XCTestCase {
 
     // MARK: app events
 
-    private let tradeEvent = #"{"type":"trade","ts":"2026-01-02T15:04:05.482Z","subscriptions":["s1"],"stream":"trades","event":"submitted","event_id":"01948a2e-7c31-7d5a-9b64-2f1e8c0a9d37","account_id":"0b9f3c1e-2a54-4c6d-8f10-7a3e5d9c4b21","occurred_at":"2026-01-02T15:04:05Z","data":{"id":"8c2f1f4e-6a1d-4b7a-9a43-0f6b9d2c7e15","subscription_id":"5d1a7c93-0b8e-4a26-b7f4-6e3c9d02a148","strategy_id":"2e7b4a90-1c35-4f82-9d6a-b08c5e13f7a2","status":"submitted"}}"#
-    private let signalEvent = #"{"type":"signal","ts":"2026-01-02T15:04:05.482Z","subscriptions":["s1"],"stream":"signals","event":"created","event_id":"01948a2e-7c31-7d5a-9b64-2f1e8c0a9d38","account_id":"0b9f3c1e-2a54-4c6d-8f10-7a3e5d9c4b21","occurred_at":"2026-01-02T15:04:05Z","data":{"id":"8c2f1f4e-6a1d-4b7a-9a43-0f6b9d2c7e15","webhook_id":"2e7b4a90-1c35-4f82-9d6a-b08c5e13f7a2"}}"#
+    private let tradeEvent = #"{"type":"trade","ts":"2026-01-02T15:04:05.482Z","subscriptions":["s1"],"context":{"account_id":"0b9f3c1e-2a54-4c6d-8f10-7a3e5d9c4b21"},"channel":"trades","event":"submitted","event_id":"01948a2e-7c31-7d5a-9b64-2f1e8c0a9d37","occurred_at":"2026-01-02T15:04:05Z","data":{"trade":{"id":"8c2f1f4e-6a1d-4b7a-9a43-0f6b9d2c7e15","subscription_id":"5d1a7c93-0b8e-4a26-b7f4-6e3c9d02a148","strategy_id":"2e7b4a90-1c35-4f82-9d6a-b08c5e13f7a2","status":"submitted"}}}"#
+    private let signalEvent = #"{"type":"signal","ts":"2026-01-02T15:04:05.482Z","subscriptions":["s1"],"context":{"account_id":"0b9f3c1e-2a54-4c6d-8f10-7a3e5d9c4b21"},"channel":"signals","event":"created","event_id":"01948a2e-7c31-7d5a-9b64-2f1e8c0a9d38","occurred_at":"2026-01-02T15:04:05Z","data":{"signal":{"id":"8c2f1f4e-6a1d-4b7a-9a43-0f6b9d2c7e15","webhook_id":"2e7b4a90-1c35-4f82-9d6a-b08c5e13f7a2"}}}"#
 
     func testAppEventsOfAnyKindAreTypedByTheirShape() throws {
         guard case .appEvent(let trade) = StreamMessage.decode(tradeEvent) else { return XCTFail("expected an app event") }
         XCTAssertEqual(trade.type, "trade")
-        XCTAssertEqual(trade.stream, .trades)
+        XCTAssertEqual(trade.channel, .trades)
         XCTAssertEqual(trade.event, "submitted")
         XCTAssertEqual(trade.eventId, "01948a2e-7c31-7d5a-9b64-2f1e8c0a9d37")
-        XCTAssertEqual(trade.accountId, "0b9f3c1e-2a54-4c6d-8f10-7a3e5d9c4b21")
+        XCTAssertEqual(trade.context.accountId, "0b9f3c1e-2a54-4c6d-8f10-7a3e5d9c4b21")
         XCTAssertEqual(trade.occurredAt, ISO8601DateFormatter().date(from: "2026-01-02T15:04:05Z"))
-        XCTAssertEqual(trade.data["status"], "submitted")
+        XCTAssertEqual(trade.trade?.subscriptionId, "5d1a7c93-0b8e-4a26-b7f4-6e3c9d02a148")
+        XCTAssertEqual(trade.trade?.strategyId, "2e7b4a90-1c35-4f82-9d6a-b08c5e13f7a2")
+        XCTAssertEqual(trade.trade?.status, "submitted")
+        XCTAssertEqual(trade.data.keys.sorted(), ["trade"])
+        XCTAssertNil(trade.signal)
         XCTAssertEqual(trade.subscriptions, ["s1"])
         XCTAssertNotNil(trade.ts)
 
         guard case .appEvent(let signal) = StreamMessage.decode(signalEvent) else { return XCTFail("expected an app event") }
-        XCTAssertEqual(signal.stream, .signals)
-        XCTAssertEqual(signal.data["webhook_id"], "2e7b4a90-1c35-4f82-9d6a-b08c5e13f7a2")
+        XCTAssertEqual(signal.channel, .signals)
+        XCTAssertEqual(signal.signal?.webhookId, "2e7b4a90-1c35-4f82-9d6a-b08c5e13f7a2")
 
-        let made = #"{"type":"strategy","stream":"strategies","event":"paused","event_id":"e1","account_id":"a1","occurred_at":"2026-01-02T15:04:05Z","data":{"id":"x","new_key":{"n":1}}}"#
+        let results = signalEvent.replacingOccurrences(of: #""type":"signal""#, with: #""type":"analytics""#).replacingOccurrences(of: #""signal":{"#, with: #""analytics":{"#)
+        guard case .appEvent(let analytics) = StreamMessage.decode(results) else { return XCTFail("expected an app event") }
+        XCTAssertEqual(analytics.analytics?.id, "8c2f1f4e-6a1d-4b7a-9a43-0f6b9d2c7e15")
+
+        let made = #"{"type":"strategy","context":{"account_id":"a1"},"channel":"strategies","event":"paused","event_id":"e1","occurred_at":null,"data":{"strategy":{"id":"x","new_key":{"n":1}}}}"#
         guard case .appEvent(let strategy) = StreamMessage.decode(made) else { return XCTFail("expected an app event") }
         XCTAssertEqual(strategy.type, "strategy")
-        XCTAssertEqual(strategy.stream.rawValue, "strategies")
-        XCTAssertEqual(strategy.data["new_key"], ["n": 1])
+        XCTAssertEqual(strategy.channel.rawValue, "strategies")
+        XCTAssertEqual(strategy.data["strategy"], ["id": "x", "new_key": ["n": 1]])
         XCTAssertEqual(strategy.subscriptions, [])
+        XCTAssertNil(strategy.occurredAt)
 
         // Without the whole shape it stays unknown.
-        for text in [made.replacingOccurrences(of: #""event_id":"e1","#, with: ""), made.replacingOccurrences(of: #""data":{"id":"x","new_key":{"n":1}}"#, with: #""data":[]"#)] {
+        for text in [made.replacingOccurrences(of: #""event_id":"e1","#, with: ""), made.replacingOccurrences(of: #"{"account_id":"a1"}"#, with: #"{"source":"massive"}"#), made.replacingOccurrences(of: #""data":{"strategy":{"id":"x","new_key":{"n":1}}}"#, with: #""data":[]"#)] {
             guard case .unknown(let unknown) = StreamMessage.decode(text) else { return XCTFail("expected unknown") }
             XCTAssertNil(unknown.problem)
         }
@@ -3072,9 +3248,12 @@ final class StreamingTests: XCTestCase {
     // MARK: encoding
 
     func testStreamMessagesCanBeEncodedAndReadBack() throws {
-        let position = #"{"type":"position","ts":"2026-01-02T15:04:07Z","subscriptions":["s1"],"connection_account_id":"c1","mode":"paper","broker_slug":"alpaca","platform_broker_slug":"alpaca","seq":2,"data":{"symbol":"AAPL","asset_class":"us_equity","side":"long","quantity":"1","closed":false,"average_entry_price":null}}"#
+        let position = #"{"type":"position","ts":"2026-01-02T15:04:07Z","subscriptions":["s1"],"context":{"connection_account_id":"c1","mode":"paper","broker_slug":"alpaca","platform_broker_slug":"alpaca"},"channel":"positions","event":null,"occurred_at":null,"seq":2,"data":{"position":{"symbol":"AAPL","asset_class":"us_equity","side":"long","quantity":"1","closed":false,"average_entry_price":null}}}"#
 
-        for text in [hello(), quote, bar("2026-01-02T15:04:00Z", close: "189.20", closed: true), position] {
+        let status = status(#"{"account_id":"a1"}"#, channel: "trades", state: "open", reason: nil)
+        let frames = try sharedFrames().map(\.text)
+
+        for text in [hello(), quote, bar("2026-01-02T15:04:00Z", close: "189.20", closed: true), position, tradeEvent, status, accessChanged(removed: ["c1"], added: ["c2"])] + frames {
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
             encoder.outputFormatting = [.sortedKeys]
@@ -3084,6 +3263,14 @@ final class StreamingTests: XCTestCase {
             XCTAssertEqual(String(decoding: first, as: UTF8.self), String(decoding: again, as: UTF8.self))
             XCTAssertTrue(String(decoding: first, as: UTF8.self).contains(#""type":"#))
             if case .unknown = StreamMessage.decode(String(decoding: first, as: UTF8.self)) { XCTFail("not read back: \(text)") }
+
+            // What the envelope always has is written, with a null where there is none.
+            let members = try XCTUnwrap(JSONSerialization.jsonObject(with: first) as? [String: Any])
+            let sent = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+            for key in ["subscriptions", "context", "channel", "event", "occurred_at"] { XCTAssertEqual(members[key] == nil, sent[key] == nil, "\(key) of \(text)") }
+            XCTAssertEqual((members["data"] as? [String: Any])?.keys.sorted(), (sent["data"] as? [String: Any])?.keys.sorted(), text)
+            if members["type"] as? String == "status" { XCTAssertEqual(((members["data"] as? [String: Any])?["status"] as? [String: Any])?.keys.sorted(), ["reason", "since", "state"]) }
+            if members["type"] as? String == "order" { XCTAssertEqual((members["data"] as? [String: Any])?.keys.sorted(), ["fill", "order"]) }
         }
     }
 }
@@ -3128,6 +3315,14 @@ private func canonical(_ facts: [String: Any]) throws -> String {
     String(decoding: try JSONSerialization.data(withJSONObject: facts, options: [.sortedKeys]), as: UTF8.self)
 }
 
+/// A time with milliseconds, as the frames write it.
+private func wireTime(_ date: Date) -> String {
+    let milliseconds = Int((date.timeIntervalSince1970 * 1000).rounded())
+    let second = ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: TimeInterval(milliseconds / 1000)))
+
+    return "\(second.dropLast())\(String(format: ".%03dZ", milliseconds % 1000))"
+}
+
 /// What a message says, in the words of the shared expectations (the wire's names, the same list in every SDK).
 private func factsOf(_ message: StreamMessage) -> [String: Any] {
     let null = NSNull()
@@ -3139,13 +3334,14 @@ private func factsOf(_ message: StreamMessage) -> [String: Any] {
         return ["type": "subscribed", "subscription_id": subscribed.subscriptionId]
     case let .snapshot(snapshot):
         var facts: [String: Any] = [
-            "type": "snapshot", "stream": snapshot.stream.rawValue, "seq": snapshot.seq, "reason": snapshot.reason.rawValue,
+            "type": "snapshot", "channel": snapshot.channel.rawValue, "seq": snapshot.seq, "reason": snapshot.reason.rawValue,
             "part": snapshot.part, "parts": snapshot.parts,
         ]
 
         switch snapshot.items {
         case let .orders(orders): facts["items"] = orders.count; facts["symbol"] = orders.first?.symbol ?? null
         case let .positions(positions): facts["items"] = positions.count; facts["symbol"] = positions.first?.symbol ?? null
+        case .unrecognized: break
         }
 
         return facts
@@ -3153,7 +3349,7 @@ private func factsOf(_ message: StreamMessage) -> [String: Any] {
         return [
             "type": "order", "event": update.event.rawValue, "seq": update.seq, "id": update.order.id ?? null, "status": update.order.status.rawValue,
             "symbol": update.order.symbol, "quantity": update.order.quantity, "filled_quantity": update.order.filledQuantity,
-            "fill_price": update.fill?.price ?? null,
+            "fill_price": update.fill?.price ?? null, "occurred_at": update.occurredAt.map(wireTime) ?? null,
         ]
     case let .position(update):
         return [
@@ -3161,15 +3357,21 @@ private func factsOf(_ message: StreamMessage) -> [String: Any] {
             "quantity": update.change.quantity, "average_entry_price": update.change.averageEntryPrice ?? null,
         ]
     case let .quote(quote):
-        return ["type": "quote", "symbol": quote.quote.symbol, "bid": quote.quote.bid ?? null, "ask": quote.quote.ask ?? null, "broker_slug": quote.source.brokerSlug ?? null]
+        return [
+            "type": "quote", "symbol": quote.quote.symbol, "bid": quote.quote.bid ?? null, "ask": quote.quote.ask ?? null,
+            "broker_slug": quote.context.brokerSlug ?? null, "occurred_at": quote.occurredAt.map(wireTime) ?? null,
+        ]
     case let .bar(update):
         return [
             "type": "bar", "symbol": update.symbol, "timeframe": update.timeframe.rawValue, "session": update.session.rawValue,
             "time": ISO8601DateFormatter().string(from: update.bar.time), "open": update.bar._open, "high": update.bar.high, "low": update.bar.low,
-            "close": update.bar.close, "volume": update.bar.volume ?? null, "closed": update.closed, "broker_slug": update.source.brokerSlug ?? null,
+            "close": update.bar.close, "volume": update.bar.volume ?? null, "closed": update.closed, "broker_slug": update.context.brokerSlug ?? null,
         ]
-    case let .accountStatus(status):
-        return ["type": "account.status", "state": status.state.rawValue, "channel": status.channel.rawValue]
+    case let .status(status):
+        return [
+            "type": "status", "state": status.state.rawValue, "reason": status.reason?.rawValue ?? null, "channel": status.channel.rawValue,
+            "connection_account_id": status.context.connectionAccountId ?? null, "occurred_at": status.occurredAt.map(wireTime) ?? null,
+        ]
     case let .error(error):
         return ["type": "error", "code": error.code, "message": error.message]
     default:

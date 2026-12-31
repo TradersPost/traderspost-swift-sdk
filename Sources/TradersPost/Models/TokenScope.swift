@@ -14,6 +14,8 @@ public enum TokenScope: Sendable, Hashable, Codable, RawRepresentable, CaseItera
 
     case readTrading
 
+    case readAnalytics
+
     case writeConfig
 
     case writeTradingPaper
@@ -29,12 +31,13 @@ public enum TokenScope: Sendable, Hashable, Codable, RawRepresentable, CaseItera
     /// A value that this version of the SDK does not know: the API added it. `rawValue` is what it sent.
     case unrecognized(String)
 
-    public static let allCases: [TokenScope] = [.readAccount, .readTrading, .writeConfig, .writeTradingPaper, .writeTradingLive, .streamMarket, .streamTrading, .streamEvents]
+    public static let allCases: [TokenScope] = [.readAccount, .readTrading, .readAnalytics, .writeConfig, .writeTradingPaper, .writeTradingLive, .streamMarket, .streamTrading, .streamEvents]
 
     public var rawValue: String {
         switch self {
         case .readAccount: return "read:account"
         case .readTrading: return "read:trading"
+        case .readAnalytics: return "read:analytics"
         case .writeConfig: return "write:config"
         case .writeTradingPaper: return "write:trading:paper"
         case .writeTradingLive: return "write:trading:live"
@@ -49,6 +52,7 @@ public enum TokenScope: Sendable, Hashable, Codable, RawRepresentable, CaseItera
         switch rawValue {
         case "read:account": self = .readAccount
         case "read:trading": self = .readTrading
+        case "read:analytics": self = .readAnalytics
         case "write:config": self = .writeConfig
         case "write:trading:paper": self = .writeTradingPaper
         case "write:trading:live": self = .writeTradingLive
